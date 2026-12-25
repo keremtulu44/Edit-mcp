@@ -1,0 +1,9 @@
+catalog/previews_test/ export-ignore
+validation/build_arm64.log export-ignore
+validation/op_log.jsonl export-ignore
+validation/project.json export-ignore
+*.sksl -whitespace
+*.agsl -whitespace
+*.bat text eol=crlf -whitespace
+catalog/audit/* -whitespace
+validation/build_arm64.log -whitespace

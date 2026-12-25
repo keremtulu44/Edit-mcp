@@ -1,0 +1,39 @@
+{
+  "parsed": 501,
+  "rejected_license": [],
+  "exact_duplicates_removed": 0,
+  "near_duplicates_removed": 4,
+  "near_duplicate_examples": [
+    {
+      "name": "ZoomWipeRight",
+      "duplicate_of": {
+        "name": "ZoomWipeLeft",
+        "jaccard": 0.932
+      }
+    },
+    {
+      "name": "TopBottom",
+      "duplicate_of": {
+        "name": "LeftRight",
+        "jaccard": 0.886
+      }
+    },
+    {
+      "name": "VerticalClose",
+      "duplicate_of": {
+        "name": "HorizontalClose",
+        "jaccard": 0.825
+      }
+    },
+    {
+      "name": "VerticalOpen",
+      "duplicate_of": {
+        "name": "HorizontalOpen",
+        "jaccard": 0.844
+      }
+    }
+  ],
+  "hash_noise_excluded": [],
+  "unique_kept": 497,
+  "seed_selected": 200
+}

@@ -1,0 +1,199 @@
+package com.clipforge.engine
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Locale
+
+/** Kanonik JSON: anahtarlar sıralı, boşluk yok. Telefon ile ajan arasında hash eşitliğinin temeli. */
+object Canonical {
+    fun stringOf(v: Any?): String = when (v) {
+        null -> "null"
+        is JSONObject -> buildString {
+            append('{')
+            val names = v.names() ?: JSONArray()
+            val keys: List<String> = (0 until names.length()).map { i -> names.getString(i) }.sorted()
+            keys.forEachIndexed { i, k ->
+                if (i > 0) append(',')
+                append(JSONObject.quote(k)).append(':').append(stringOf(v.get(k)))
+            }
+            append('}')
+        }
+        is JSONArray -> buildString {
+            append('[')
+            for (i in 0 until v.length()) {
+                if (i > 0) append(',')
+                append(stringOf(v.get(i)))
+            }
+            append(']')
+        }
+        is Double -> if (v == v && !v.isInfinite()) {
+            val s = String.format(Locale.US, "%.6f", v).trimEnd('0').trimEnd('.')
+            if (s == "-0" || s.isEmpty()) "0" else s
+        } else "0"
+        is Float -> stringOf(v.toDouble())
+        is Number -> v.toString()
+        is Boolean -> v.toString()
+        else -> JSONObject.quote(v.toString())
+    }
+
+    fun hash(v: Any?): String {
+        val bytes = stringOf(v).toByteArray(Charsets.UTF_8)
+        val md = MessageDigest.getInstance("SHA-256")
+        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+}
+
+object Invariants {
+    /** Bütün paket uygulanmadan önce tek seferde doğrulanır; ihlalde hiçbir şey kaydedilmez. */
+    fun validate(p: JSONObject): List<String> {
+        val errs = mutableListOf<String>()
+        if (!p.has("version") || p.getInt("version") < 0) errs.add("geçersiz sürüm")
+        val assets = p.optJSONArray("assets") ?: JSONArray()
+        val assetIds = HashSet<String>()
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val id = a.optString("id", "")
+            if (id.isEmpty() || !assetIds.add(id)) errs.add("tekrarlı/boş asset id: $id")
+            if (a.optDouble("duration_ms", -1.0) < 0) errs.add("asset süresi negatif: $id")
+        }
+        val tracks = p.optJSONArray("tracks") ?: JSONArray()
+        val trackIds = HashSet<String>()
+        for (i in 0 until tracks.length()) {
+            val t = tracks.optJSONObject(i) ?: continue
+            val tid = t.optString("id", "")
+            if (tid.isEmpty() || !trackIds.add(tid)) errs.add("tekrarlı/boş track id: $tid")
+            val clips = t.optJSONArray("clips") ?: JSONArray()
+            val sorted = mutableListOf<Pair<Long, Long>>()
+            for (j in 0 until clips.length()) {
+                val c = clips.optJSONObject(j) ?: continue
+                val start = c.optLong("timeline_start_ms", -1)
+                val dur = c.optLong("duration_ms", -1)
+                if (start < 0 || dur <= 0) errs.add("klip zamanı geçersiz: ${c.optString("id")}")
+                val aid = c.optString("asset_id", "")
+                if (aid.isNotEmpty() && !assetIds.contains(aid)) errs.add("bilinmeyen asset: $aid")
+                val srcIn = c.optLong("source_in_ms", 0)
+                val srcOut = c.optLong("source_out_ms", 0)
+                if (srcOut < srcIn) errs.add("source_out < source_in: ${c.optString("id")}")
+                val tin = c.optJSONObject("transition_in")
+                if (tin != null && tin.optLong("duration_ms", 0) > dur) errs.add("geçiş klipten uzun")
+                val kfs = c.optJSONArray("keyframes") ?: JSONArray()
+                for (k in 0 until kfs.length()) {
+                    val kf = kfs.optJSONObject(k) ?: continue
+                    val kt = kf.optLong("time_ms", -1)
+                    if (kt < 0 || kt > dur) errs.add("keyframe klip dışında: ${kf.optString("property")}")
+                }
+                sorted.add(start to start + dur)
+            }
+            // Aynı track'te çakışma yalnızca geçiş süresi kadar olabilir
+            val overlapLimit = (0 until clips.length()).mapNotNull { i ->
+                val c = clips.optJSONObject(i) ?: return@mapNotNull null
+                maxOf(c.optJSONObject("transition_in")?.optLong("duration_ms", 0) ?: 0,
+                      c.optJSONObject("transition_out")?.optLong("duration_ms", 0) ?: 0)
+            }.maxOrNull() ?: 0L
+            sorted.sortBy { it.first }
+            for (k in 1 until sorted.size) {
+                val overlap = sorted[k - 1].second - sorted[k].first
+                if (overlap > overlapLimit) {
+                    errs.add("track $tid içinde geçiş sınırını aşan klip çakışması: ${overlap}ms")
+                    break
+                }
+            }
+        }
+        return errs
+    }
+}
+
+object Defaults {
+    fun project(name: String = "Yeni Proje"): JSONObject = JSONObject().apply {
+        put("schema_version", 1)
+        put("id", "proj_" + System.currentTimeMillis().toString(36))
+        put("name", name)
+        put("version", 1)
+        put("settings", JSONObject().apply {
+            put("fps", 30); put("width", 1280); put("height", 720); put("aspect", "16:9")
+        })
+        put("assets", JSONArray())
+        put("tracks", JSONArray().apply {
+            put(JSONObject().apply {
+                put("id", "track_v1"); put("type", "video"); put("order", 0)
+                put("blend_mode", "normal"); put("opacity", 1.0)
+                put("clips", JSONArray())
+            })
+            put(JSONObject().apply {
+                put("id", "track_o1"); put("type", "overlay"); put("order", 1)
+                put("blend_mode", "normal"); put("opacity", 1.0)
+                put("clips", JSONArray())
+            })
+            put(JSONObject().apply {
+                put("id", "track_t1"); put("type", "text"); put("order", 2)
+                put("blend_mode", "normal"); put("opacity", 1.0)
+                put("clips", JSONArray())
+            })
+        })
+        put("markers", JSONArray())
+    }
+
+    /** Demo medyası olmadan da gerçek kare doğrulaması yapılabilsin diye örnek proje. */
+    fun demoProject(): JSONObject = project("ClipMcp Demo").apply {
+        val assets = getJSONArray("assets")
+        assets.put(JSONObject().apply {
+            put("id", "asset_demo_a"); put("type", "image"); put("local_uri", "demo://a")
+            put("duration_ms", 8000); put("width", 1280); put("height", 720)
+        })
+        assets.put(JSONObject().apply {
+            put("id", "asset_demo_b"); put("type", "image"); put("local_uri", "demo://b")
+            put("duration_ms", 8000); put("width", 1280); put("height", 720)
+        })
+        val v = getJSONArray("tracks").getJSONObject(0).getJSONArray("clips")
+        v.put(JSONObject().apply {
+            put("id", "clip_a"); put("kind", "image"); put("asset_id", "asset_demo_a")
+            put("source_in_ms", 0); put("source_out_ms", 4000)
+            put("timeline_start_ms", 0); put("duration_ms", 4000)
+            put("speed", JSONObject().put("base", 1.0))
+            put("transform", JSONObject().apply {
+                put("x", 0.0); put("y", 0.0); put("scale_x", 1.0); put("scale_y", 1.0)
+                put("rotation", 0.0)
+            })
+            put("opacity", 1.0); put("volume", 1.0)
+            put("effects", JSONArray()); put("keyframes", JSONArray())
+            put("transition_out", JSONObject().put("effect_id", "Fade").put("duration_ms", 600))
+            put("mask", JSONObject().put("type", "none").put("feather", 0.0))
+        })
+        v.put(JSONObject().apply {
+            put("id", "clip_b"); put("kind", "image"); put("asset_id", "asset_demo_b")
+            put("source_in_ms", 0); put("source_out_ms", 4000)
+            put("timeline_start_ms", 3400); put("duration_ms", 4000)
+            put("speed", JSONObject().put("base", 1.0))
+            put("transform", JSONObject().apply {
+                put("x", 0.0); put("y", 0.0); put("scale_x", 1.0); put("scale_y", 1.0)
+                put("rotation", 0.0)
+            })
+            put("opacity", 1.0); put("volume", 1.0)
+            put("effects", JSONArray()); put("keyframes", JSONArray())
+            put("mask", JSONObject().put("type", "ellipse").put("feather", 12.0))
+            put("transition_in", JSONObject().put("effect_id", "Fade").put("duration_ms", 600))
+        })
+        getJSONArray("tracks").getJSONObject(2).getJSONArray("clips").put(JSONObject().apply {
+            put("id", "text_1"); put("kind", "text")
+            put("timeline_start_ms", 500); put("duration_ms", 3500)
+            put("opacity", 1.0)
+            put("text", JSONObject().apply {
+                put("content", "ClipMcp · AI Editör")
+                put("size", 48.0); put("color", "#FFFFFF")
+            })
+            put("transform", JSONObject().put("x", 0.0).put("y", 180.0)
+                .put("scale_x", 1.0).put("scale_y", 1.0).put("rotation", 0.0))
+            put("keyframes", JSONArray().apply {
+                put(JSONObject().apply {
+                    put("property", "opacity"); put("time_ms", 0); put("value", 0.0)
+                    put("easing", "ease-out")
+                })
+                put(JSONObject().apply {
+                    put("property", "opacity"); put("time_ms", 600); put("value", 1.0)
+                    put("easing", "linear")
+                })
+            })
+        })
+    }
+}

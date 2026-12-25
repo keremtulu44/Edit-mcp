@@ -1,0 +1,84 @@
+// ArcLeaps — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/ArcLeaps.glsl
+// Author: gre
+// License: MIT
+// Description: A thick line leaps along the middle of the frame in ever longer half circles, above then below, often jumping back over its own steps; each arc splits open onto the incoming image, and the openings swell until only fine circles are left
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float stroke; 
+
+uniform vec4 startColor; 
+
+uniform vec4 midColor; 
+
+uniform vec4 endColor; 
+
+const float PI = 3.141592653589793;
+const float LEAPS = 17.0;
+const float HAIRLINE = 0.09;
+
+vec4 premultiplied(vec4 c) {
+  return vec4(c.rgb * c.a, c.a);
+}
+
+vec4 transition(vec2 uv) {
+  
+  vec2 p = ratio < 1.0 ? vec2(0.5 - uv.y, (uv.x - 0.5) * ratio) / ratio : (uv - 0.5) * vec2(ratio, 1.0);
+  float unit = max(ratio, 1.0 / ratio) * 0.96 / 25.0;
+  p = p / unit + vec2(12.5, 0.0);
+  float aa = 0.0035 / unit;
+  
+  float lift = 5.0 * p.y * p.y * unit * unit;
+  vec4 b = premultiplied(getToColor(uv));
+  vec4 c = vec4(0.0);
+  float left = 1.0;
+  
+  float end = 25.0;
+  float t1 = 0.6;
+  for (int i = 0; i < 17; i++) {
+    float n = LEAPS - float(i);
+    float dir = n == 4.0 || (n > 7.0 && mod(n, 2.0) < 0.5) ? -1.0 : 1.0;
+    float start = end - dir * n;
+    float m = (n - 1.0) / LEAPS;
+    float t0 = 0.6 * m * sqrt(sqrt(m));
+    if (progress > t0) {
+      float tip = min((progress - t0) / (t1 - t0), 1.0);
+      float side = mod(n, 2.0) * 2.0 - 1.0;
+      vec2 q = vec2((0.5 * (start + end) - p.x) * dir, p.y * side);
+      float r = 0.5 * n;
+      vec2 pen = r * vec2(cos(PI * tip), sin(PI * tip));
+      bool drawn = q.y >= 0.0 && (tip == 1.0 || q.x * pen.y >= q.y * pen.x);
+      float d = drawn ? abs(length(q) - r) : min(distance(q, vec2(r, 0.0)), distance(q, pen));
+      float age = (progress - t0) / (1.0 - t0);
+      
+      float w = mix(-aa, stroke, smoothstep(0.0, 0.05, age)) + 0.9 * age * age * age * sqrt(age) * (1.0 + lift * (1.0 - age)) / unit;
+      if (d < w + aa) {
+        float line = stroke * (1.0 - smoothstep(0.1, 0.55, age)) + HAIRLINE * (1.0 - smoothstep(0.8, 1.0, age));
+        float k = m * 2.125;
+        vec4 ink = premultiplied(mix(mix(startColor, midColor, min(k, 1.0)), endColor, max(k - 1.0, 0.0)));
+        float o = 1.0 - smoothstep(-aa, aa, d - w);
+        float open = min(o, 1.0 - smoothstep(-aa, aa, d - w + line));
+        c += left * (open * b + (o - open) * ink);
+        left *= 1.0 - open - (o - open) * ink.a;
+        if (left < 0.002) break;
+      }
+    }
+    end = start;
+    t1 = t0;
+  }
+  c += left * premultiplied(getFromColor(uv));
+  return c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

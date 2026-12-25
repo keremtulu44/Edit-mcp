@@ -1,0 +1,84 @@
+// SlitStretch — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/SlitStretch.glsl
+// Author: gre
+// License: MIT
+// Description: The outgoing image is a sheet cut with rows of staggered slits that is pulled from both ends: it lengthens, the slits open into diamonds and the strands between them twist and thin out like expanded metal until only the incoming image is left behind
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float size; 
+
+uniform float stretch; 
+
+uniform float shading; 
+
+uniform float neck; 
+
+uniform int horizontal; 
+
+vec4 transition(vec2 uv) {
+  float t = progress;
+  float q = t * t * (3.0 - 2.0 * t);
+  if (q <= 0.0) return getFromColor(uv);
+  vec2 asp = vec2(ratio, 1.0);
+  
+  vec2 p = (uv - 0.5) * asp;
+  if ((horizontal != 0)) p = p.yx;
+  float Sy = 1.0 + stretch * q;
+  
+  float ys = clamp(p.y / (Sy * ((horizontal != 0) ? ratio : 1.0)), -0.5, 0.5);
+  float hw = 0.5 * ((horizontal != 0) ? 1.0 : ratio);
+  float wf = 1.0 - 0.7 * neck * q * (1.0 - 4.0 * ys * ys);
+  
+  float side = (hw * wf - abs(p.x)) / (0.003 * min(1.0, 200.0 * q) + 1e-7);
+  p.x /= wf;
+  float a = 0.5 * size;
+  float b = 0.22 * size * Sy;
+  float j = floor(p.y / b + 0.5);
+  float xo = mod(j, 2.0) * a;
+  float i = floor((p.x - xo) / (2.0 * a) + 0.5);
+  vec2 c = vec2(i * 2.0 * a + xo, j * b);
+  vec2 d = p - c;
+  
+  vec2 d2 = p - vec2(c.x + (p.x > c.x ? a : -a), c.y + (p.y > c.y ? b : -b));
+  if (abs(d2.x) / a + abs(d2.y) / b < abs(d.x) / a + abs(d.y) / b) d = d2;
+
+  
+  
+  float grow = 1.0 + 0.12 * q;
+  float A = max(a * mix(0.72, 1.0, q) * grow, 1e-4);
+  float H = max(b * sqrt(q) * grow, 1e-5);
+  float f = abs(d.x) / A + abs(d.y) / H - 1.0;
+  float dist = f / sqrt(1.0 / (A * A) + 1.0 / (H * H));
+  float e = 0.004;
+  
+  float hole = max(smoothstep(0.0, e, e * q * q * q * q - dist), clamp(0.5 - side, 0.0, 1.0));
+
+  vec4 img = vec4(0.0);
+  if (hole < 1.0) {
+    vec2 sp = vec2(p.x, p.y / Sy);
+    if ((horizontal != 0)) sp = sp.yx;
+    img = getFromColor(clamp(sp / asp + 0.5, 0.0, 1.0));
+    float facet = clamp(d.x * d.y / (0.25 * a * b + 1e-6), -1.0, 1.0);
+    float rim = clamp(1.0 - dist / (0.25 * b + 1e-5), 0.0, 1.0);
+    img.rgb *= 1.0 + shading * q * (0.35 * facet - 0.25 * rim);
+    if (hole <= 0.0) return img;
+  }
+  vec4 bg = getToColor(uv);
+  
+  float sh = (1.0 - smoothstep(0.0, 0.25 * b + e, -dist)) * clamp(0.5 + side, 0.0, 1.0);
+  bg.rgb *= 1.0 - 0.45 * shading * sh * (1.0 - q);
+  return mix(img, bg, hole);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

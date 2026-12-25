@@ -1,0 +1,104 @@
+// BillowWipe — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/BillowWipe.glsl
+// Author: gre
+// License: MIT
+// Description: The incoming image flows over the outgoing one like one fluid sliding over another, its front rolling up into a row of curling spirals that wind the two images into each other, tighten as they sweep across the frame and drift sideways, then leave it
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform vec2 direction; 
+
+uniform float spacing; 
+
+uniform float winding; 
+
+uniform float drift; 
+
+const float SIZE = 0.47;
+
+const float START = 1.5;
+
+const float ENTER = 0.5;
+
+const float RAMP = 0.15;
+
+const float LIP = 0.02;
+const float SHADOW = 0.035;
+
+const float AA = 0.0015;
+
+vec2 mirror(vec2 v) {
+  return 1.0 - abs(1.0 - mod(v, 2.0));
+}
+
+vec4 transition(vec2 uv) {
+  float t = progress;
+
+  vec2 dir = length(direction) > 0.0 ? normalize(direction) : vec2(0.0, -1.0);
+  
+  vec2 side = vec2(-dir.y, dir.x);
+  vec2 aspect = vec2(ratio, 1.0);
+  vec2 p = (uv - 0.5) * aspect;
+  
+  float E = 0.5 * (abs(dir.x) * ratio + abs(dir.y));
+  float S = max(spacing, 0.01);
+  float R = SIZE * S;
+
+  
+  float e = mix(t, t * t * (3.0 - 2.0 * t), 0.3);
+  float front = mix(-E - max(ENTER * R, SHADOW + AA), E + R + 0.02, e);
+  float slide = drift * t;
+  
+  float u = dot(p, side) - slide;
+  float v = front - dot(p, dir);
+  
+  float cu = floor(u / S + 0.5) * S;
+  vec2 q = vec2(u - cu, v);
+  float r = length(q);
+  
+  if (v < -max(R, SHADOW)) return getFromColor(uv);
+  if (v > max(R, LIP)) return getToColor(uv);
+
+  
+  float x = clamp(r / R, 0.0, 1.0);
+  float s = 1.0 - x * x * (3.0 - 2.0 * x);
+  float fall = s * s;
+  
+  float turns = (START + winding * t) * smoothstep(0.0, RAMP, t);
+  float a = turns * fall;
+  float c = cos(a);
+  float sn = sin(a);
+  vec2 w = vec2(c * q.x + sn * q.y, c * q.y - sn * q.x);
+
+  vec2 src = mirror(uv + ((w.x - q.x) * side - (w.y - q.y) * dir) / aspect);
+  vec4 outgoing = getFromColor(src);
+  vec4 incoming = getToColor(src);
+
+  
+  float dfall = -12.0 * s * x * (1.0 - x) / R;
+  vec2 grad = vec2(-sn, c) - w.x * turns * dfall * (r > 0.0 ? q / r : vec2(0.0));
+  float phi = w.y / max(length(grad), 0.1);
+  float m = smoothstep(-AA, AA, phi);
+
+  
+  float lip = 1.0 - smoothstep(0.0, LIP, phi);
+  float shadow = 1.0 - smoothstep(0.0, SHADOW, -phi);
+  incoming.rgb += (1.0 - incoming.rgb) * 0.25 * lip;
+  outgoing.rgb *= 1.0 - 0.3 * shadow * shadow;
+
+  
+  vec4 col = mix(vec4(outgoing.rgb * outgoing.a, outgoing.a), vec4(incoming.rgb * incoming.a, incoming.a), m);
+  return col.a > 0.0 ? vec4(col.rgb / col.a, col.a) : vec4(0.0);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

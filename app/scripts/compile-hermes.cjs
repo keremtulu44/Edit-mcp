@@ -1,0 +1,12 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const compiler = path.join(root, 'node_modules/react-native/sdks/hermesc', process.platform === 'darwin' ? 'osx-bin/hermesc' : 'linux64-bin/hermesc');
+const input = path.join(root, 'build/index.android.bundle');
+const output = path.join(root, 'build/index.android.bundle.hbc');
+if (!fs.existsSync(input)) throw new Error('Metro bundle bulunamadı; önce npm run build çalıştırın.');
+if (!fs.existsSync(compiler)) throw new Error('Hermes derleyicisi bulunamadı; npm ci çalıştırın.');
+const result = spawnSync(compiler, ['-emit-binary', '-max-diagnostic-width=120', '-out', output, input], {stdio: 'inherit'});
+if (result.status !== 0) process.exit(result.status || 1);
+console.log(`Hermes bytecode: ${output}`);

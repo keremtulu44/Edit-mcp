@@ -1,0 +1,80 @@
+// Girih — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/Girih.glsl
+// Author: gre
+// License: MIT
+// Description: Ivory straps trace a honeycomb over the outgoing picture from the center outward, then every line pivots on the middle of its edge: the hexagons turn into a lattice of stars woven over and under, the incoming picture opens between them, and the stars sharpen into thin spikes and vanish
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float cells; 
+
+uniform float strapWidth; 
+
+uniform vec2 center; 
+
+uniform vec4 strapColor; 
+
+uniform vec4 outlineColor; 
+
+vec4 over(vec4 dst, vec3 rgb, float a) {
+  float alpha = a + dst.a * (1.0 - a);
+  return vec4(mix(dst.rgb, rgb, a / max(alpha, 1e-5)), alpha);
+}
+
+vec4 strap(vec4 c, float d, float w, float px) {
+  float a = abs(d);
+  float on = smoothstep(0.0, 0.6 * strapWidth, w);
+  c.rgb *= 1.0 - 0.24 * on * (1.0 - smoothstep(w, w * 2.4 + px, a));
+  c = over(c, outlineColor.rgb, outlineColor.a * on * (1.0 - smoothstep(-px, px, a - w)));
+  float body = on * (1.0 - smoothstep(-px, px, a - max(w - 0.34 * strapWidth, 0.0)));
+  return over(c, strapColor.rgb * (1.0 - 0.12 * smoothstep(0.0, w + 1e-4, a)), strapColor.a * body);
+}
+
+vec4 transition(vec2 uv) {
+  vec2 aspect = vec2(ratio, 1.0) / sqrt(min(ratio, 1.0));
+  vec2 p = (uv - center) * aspect;
+  float reach = length(max(center, 1.0 - center) * aspect);
+  
+  float pace = progress + 0.05 * sin(6.2831853 * progress);
+  float t = clamp(pace * 1.35 - 0.35 * length(p) / reach, 0.0, 1.0);
+  float th = t * 1.5707963;
+  float turn = 0.35 * (progress - 0.5);
+  float zoom = cells * (1.15 - 0.3 * progress);
+  vec2 g = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * p * zoom;
+
+  const vec2 S = vec2(1.0, 1.7320508);
+  vec2 a = mod(g + 0.5 * S, S) - 0.5 * S;
+  vec2 b = mod(g, S) - 0.5 * S;
+  vec2 h = dot(a, a) < dot(b, b) ? a : b;
+  float ang = atan(h.y, h.x + 1e-6);
+  ang = mod(ang + 0.5235988, 1.0471976) - 0.5235988;
+  vec2 m = length(h) * vec2(cos(ang), abs(sin(ang))) - vec2(0.5, 0.0);
+  float own = dot(m, vec2(cos(th), sin(th)));
+  float other = dot(m, vec2(cos(th), -sin(th)));
+
+  
+  float px = 0.0023 * zoom;
+  
+  float clear = 2.0 * px * (smoothstep(0.9, 1.0, t) + smoothstep(0.0, 0.1, t) - 1.0);
+  float star = 1.0 - smoothstep(-px, px, own + clear);
+  vec4 c = mix(getToColor(uv), getFromColor(uv), star);
+
+  float grow = 1.0 - clamp(t / 0.3, 0.0, 1.0);
+  float w = strapWidth * (1.0 - grow * grow) * (1.0 - smoothstep(0.7, 1.0, t));
+  
+  float first = ang > 0.0 ? other : own;
+  float second = ang > 0.0 ? own : other;
+  return strap(strap(c, first, w, px), second, w, px);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

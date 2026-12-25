@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editor.local/schemas/effect-manifest.v1.json",
+  "title": "EffectManifest",
+  "description": "Tek efekt manifest formatu. Tüm repo adapter/importer'ları bu şemaya çıktı verir; APK katalog index'i ve cloud katalog bu şemayı kullanır.",
+  "type": "object",
+  "required": ["id", "name_tr", "description_tr", "category", "type", "tags", "keywords_tr", "keywords_en", "moods", "purposes", "engine", "params", "performance", "license", "source", "preview_url", "file_url", "attribution_required"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{2,80}$", "description": "Stabil kimlik; örn. glt_fade, glt_rgb_shift, recipe_vhs" },
+    "name_tr": { "type": "string", "minLength": 2, "maxLength": 80 },
+    "description_tr": { "type": "string", "minLength": 10, "maxLength": 600 },
+    "category": { "type": "string", "enum": ["transition", "filter", "distort", "overlay", "text", "audio", "motion", "ai", "recipe"] },
+    "type": { "type": "string", "enum": ["transition_between", "shader_single", "lut_3d", "overlay_bitmap", "text_anim", "audio_dsp", "keyframe_motion", "ml_segmentation", "effect_chain"] },
+    "tags": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+    "keywords_tr": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+    "keywords_en": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+    "moods": { "type": "array", "items": { "type": "string", "enum": ["enerjik", "retro", "sinematik", "sakin", "karanlık", "parlak", "nostaljik", "futuristik", "doğal", "dramatik"] }, "minItems": 1 },
+    "purposes": { "type": "array", "items": { "type": "string", "enum": ["giriş", "çıkış", "renk", "atmosfer", "hız", "odak", "geçiş", "altyazı", "düzen", "oyun"] }, "minItems": 1 },
+    "engine": { "type": "string", "enum": ["sksl", "agsl", "glsl", "lut", "ml"] },
+    "engines_available": {
+      "type": "object",
+      "description": "Cihaz Android sürümüne göre seçilir: AGSL 13+, SkSL fallback.",
+      "additionalProperties": false,
+      "properties": {
+        "agsl": { "type": "string", "format": "uri-reference", "description": "Android 13+ RuntimeShader kodu (küçük metin, on-demand)" },
+        "sksl": { "type": "string", "format": "uri-reference", "description": "SkSL fallback (Android <13 veya Skia canvas)" },
+        "glsl": { "type": "string", "format": "uri-reference", "description": "Yalnızca referans; APK çekirdeğinde kullanılmaz" },
+        "lut": { "type": "string", "format": "uri-reference", "description": ".cube 3D LUT dosyası" },
+        "ml_model": { "type": "string", "format": "uri-reference", "description": "On-demand model URL; ASLA APK'ya gömülmez" }
+      }
+    },
+    "min_sdk": { "type": "integer", "minimum": 21, "maximum": 40, "description": "AGSL için 33, genel SkSL için 26" },
+    "params": {
+      "type": "array",
+      "description": "Her parametre keyframe'lenebilir (Bölüm 3).",
+      "items": {
+        "type": "object",
+        "required": ["name", "label_tr", "type", "default"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$" },
+          "label_tr": { "type": "string" },
+          "type": { "type": "string", "enum": ["float", "int", "bool", "color", "vec2", "vec3", "vec4", "enum"] },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "default": { "description": "tipe göre sayı, bool, #RRGGBBAA, [x,y] veya enum değeri" },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "keyframeable": { "type": "boolean", "default": true }
+        }
+      }
+    },
+    "requires_textures": { "type": "array", "items": { "type": "string" }, "description": "Ek giriş dokuları (örn. gl-transitions texture parametreleri)" },
+    "recipe_chain": {
+      "type": "array",
+      "description": "Yalnızca category=recipe için: sıralı efekt zinciri.",
+      "items": {
+        "type": "object",
+        "required": ["effect_id", "params"],
+        "properties": {
+          "effect_id": { "type": "string" },
+          "params": { "type": "object" }
+        }
+      }
+    },
+    "performance": { "type": "string", "enum": ["light", "medium", "heavy"] },
+    "license": {
+      "type": "object",
+      "required": ["spdx", "verified_from_file"],
+      "additionalProperties": false,
+      "properties": {
+        "spdx": { "type": "string", "enum": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC-BY-4.0"] },
+        "verified_from_file": { "type": "string", "description": "Doğrulanan dosya yolu ve commit" },
+        "notice": { "type": "string", "description": "Gerekli lisans/attribution metni" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["repo", "file", "commit"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string" },
+        "file": { "type": "string" },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "author": { "type": "string" }
+      }
+    },
+    "attribution_required": { "type": "boolean", "description": "CC-BY için true; APK önizleme/export hakkında bilgi ekranında gösterilir" },
+    "preview_url": { "type": "string", "format": "uri-reference", "description": "Zorunlu: örnek kare üzerinde üretilmiş önizleme görseli" },
+    "file_url": { "type": "string", "format": "uri-reference", "description": "Shader/LUT paketinin cloud katalog URL'i" },
+    "cache_policy": { "type": "string", "enum": ["bundled_seed", "on_demand"], "default": "on_demand" },
+    "dedupe_hash": { "type": "string", "description": "Benzer efektleri ayıklamak için normalize shader/parametre özeti" },
+    "version": { "type": "string", "default": "1.0.0" }
+  }
+}

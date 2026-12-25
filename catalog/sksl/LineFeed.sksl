@@ -1,0 +1,52 @@
+// LineFeed — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/LineFeed.glsl
+// Author: gre
+// License: MIT
+// Description: The incoming image is printed like text on a terminal: line after line, the whole frame jolts up one row, pushing the outgoing image up, and a block cursor types the new row in cell by cell from left to right over a dimmed preview of the line
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform int rows; 
+
+uniform int cells; 
+
+uniform vec4 cursor; 
+
+const float FEED = 0.3;
+
+vec4 transition(vec2 uv) {
+  float n = float(rows);
+  float u = progress * n;
+  float k = min(floor(u), n - 1.0);
+  float f = u - k;
+  float s = clamp(f / FEED, 0.0, 1.0);
+  
+  float feed = s < 0.55 ? 1.06 * smoothstep(0.0, 0.55, s) : 1.06 - 0.06 * smoothstep(0.55, 1.0, s);
+  float y = 1.0 - uv.y + (k + feed) / n;
+  if (y < 1.0) return getFromColor(vec2(uv.x, 1.0 - y));
+
+  
+  vec4 b = getToColor(vec2(uv.x, abs(2.0 - y)));
+  float row = min(floor((y - 1.0) * n), n - 1.0);
+  float c = float(cells);
+  float typed = clamp((f - FEED) / (1.0 - FEED), 0.0, 1.0);
+  float head = row < k ? c + 1.0 : (row > k ? -1.0 : floor(typed * (c + 1.0)));
+  float cell = floor(uv.x * c);
+  vec4 col = cell < head ? b : vec4(b.rgb * 0.16, b.a);
+  float ly = fract((y - 1.0) * n);
+  float lit = step(0.5, s);
+  float box = (cell == head ? 1.0 : 0.0) * step(0.1, ly) * step(ly, 0.9) * lit;
+  return mix(col, cursor, 0.9 * box * cursor.a);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

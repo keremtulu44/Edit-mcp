@@ -1,0 +1,120 @@
+// Cloisonne — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/Cloisonne.glsl
+// Author: gre
+// License: MIT
+// Description: Gold wires net the outgoing picture into cells and curl inwards into scrolls, while the incoming picture wells up between their turns as glossy domed enamel
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float scrolls; 
+
+uniform float turns; 
+
+uniform float wireWidth; 
+
+uniform float gloss; 
+
+uniform vec4 wireColor; 
+
+float hash(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+vec3 hash3(vec2 p) {
+  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yxz + 33.33);
+  return fract((q.xxy + q.yzz) * q.zyx);
+}
+
+float inward(float turn) {
+  return 0.545 * (1.0 - clamp(turn / (turns * 0.7), 0.0, 1.0));
+}
+
+vec4 transition(vec2 uv) {
+  vec2 g = uv * vec2(ratio, 1.0) / min(ratio, 1.0) * scrolls;
+  vec2 cell = floor(g);
+  float near = 9.0;
+  float second = 9.0;
+  vec2 d = vec2(0.0);
+  vec2 id = vec2(0.0);
+  vec2 id2 = vec2(0.0);
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 c = cell + vec2(float(i), float(j));
+      vec3 rnd = hash3(c + 9.0);
+      vec2 e = g - c - 0.5 - 0.62 * (rnd.xy - 0.5);
+      float l = length(e) - 0.18 * rnd.z;
+      if (l < near) {
+        second = near;
+        id2 = id;
+        near = l;
+        d = e;
+        id = c;
+      } else if (l < second) {
+        second = l;
+        id2 = c;
+      }
+    }
+  }
+
+  float r = length(d);
+  float border = (second - near) * 0.5;
+  float hand = hash(id + 11.0) < 0.5 ? -1.0 : 1.0;
+  float angle = fract(hand * atan(d.y, d.x) / 6.2831853 + hash(id + 2.0));
+  float pitch = 0.75 / turns;
+  float u = r / pitch - angle;
+  float turn = floor(u);
+  float lane = u - turn;
+
+  
+  float laid = progress - 0.11 - 0.05 * hash(id + 19.0);
+  float laneAge = laid - inward(turn + angle);
+  float wire = floor(u + 0.5) + angle;
+
+  
+  float aa = 0.0025 * scrolls;
+  float scrollW = 0.022 * wireWidth;
+  float netW = 0.031 * wireWidth;
+  float dist = min(lane, 1.0 - lane) * pitch;
+  
+  float scroll = smoothstep(0.0, 0.012, laid - inward(wire)) * (1.0 - smoothstep(0.22, 0.293, laid - inward(wire - 1.0)));
+  scroll *= 1.0 - smoothstep(scrollW - aa, scrollW + aa, dist);
+  
+  float netAge = progress - 0.01 - 0.04 * hash(id + id2 + 31.0) - 0.13 * max(near - 0.2, 0.0);
+  float net = smoothstep(0.0, 0.03, netAge) * (1.0 - smoothstep(0.42, 0.80, progress));
+  net *= 1.0 - smoothstep(netW - aa, netW + aa, border);
+
+  float fill = smoothstep(0.0, 0.10, laneAge - 0.02);
+  float dome = (lane - 0.5) * 2.0;
+  float level = max(abs(dome), 1.0 - border / 0.12);
+  float soft = 3.0 * aa / pitch;
+  float front = 1.0 - (1.0 + soft) * fill;
+  float wet = smoothstep(front, front + soft, level);
+  float shine = gloss * (1.0 - smoothstep(0.12, 0.29, laneAge));
+
+  vec4 b = getToColor(uv);
+  float luma = dot(b.rgb, vec3(0.299, 0.587, 0.114));
+  vec3 enamel = b.rgb + 0.5 * shine * (b.rgb - luma);
+  enamel *= 1.0 - 0.35 * shine * dome * dome;
+  enamel += b.a * shine * 0.35 * (1.0 - smoothstep(0.0, 0.35, abs(dome - 0.35))) * (0.5 + 0.5 * sin(angle * 12.566371 + 1.0));
+  vec4 col = mix(getFromColor(uv), vec4(clamp(enamel, 0.0, 1.0), b.a), wet);
+
+  float across = min(1.0, scroll > net ? dist / (scrollW + aa) : border / (netW + aa));
+  vec3 metal = wireColor.rgb * (0.55 + 0.75 * sqrt(1.0 - across * across)) + 0.35 * pow(1.0 - across, 3.0);
+  metal *= 0.8 + 0.35 * sin(angle * 12.566371 + r * 9.0);
+  return mix(col, vec4(clamp(metal, 0.0, 1.0), 1.0), max(scroll, net) * wireColor.a);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

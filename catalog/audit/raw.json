@@ -1,0 +1,178 @@
+[
+  {
+    "repo": "gl-transitions/gl-transitions",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "## License",
+      "[MIT](LICENSE). Each transition states its license in its header, and the packages give it with each transition: all are MIT except two under BSD licenses.",
+      "// License: MIT",
+      "- `Author` and `License` are required. The value of `Author` must not contain `:` (write `name (gitlab.com/handle)` rather than a URL with a scheme), so that tools reading `key: value` lines don't misread it.",
+      "- Tools reading a transition without `License` treat it as MIT.",
+      "Header lines, next to `Author` and `License`:",
+      "// License: MIT",
+      "| `author`, `license` | From the header comments |"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2017-present gl-transitions contributors |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furni"
+  },
+  {
+    "repo": "wasabeef/android-gpuimage",
+    "license_file": null,
+    "license_text": null,
+    "readme_license_lines": [
+      "[![License](https://img.shields.io/badge/license-Apache%202-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)",
+      "## License",
+      "Copyright 2018 CyberAgent, Inc.",
+      "Licensed under the Apache License, Version 2.0 (the \"License\");",
+      "you may not use this file except in compliance with the License.",
+      "You may obtain a copy of the License at",
+      "http://www.apache.org/licenses/LICENSE-2.0",
+      "distributed under the License is distributed on an \"AS IS\" BASIS,"
+    ],
+    "readme_branch": "master"
+  },
+  {
+    "repo": "krazykira/VidEffects",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "License",
+      "Copyright 2022 Sheraz Ahmed Khilji",
+      "Licensed under the Apache License, Version 2.0 (the \"License\");",
+      "you may not use this file except in compliance with the License.",
+      "You may obtain a copy of the License at",
+      "http://www.apache.org/licenses/LICENSE-2.0",
+      "distributed under the License is distributed on an \"AS IS\" BASIS,",
+      "See the License for the specific language governing permissions and"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "                                 Apache License |                            Version 2.0, January 2004 |                         http://www.apache.org/licenses/ |  |    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION |  |    1. Definitions. |  |       \"License\" shall mean the terms and conditions for use, reproduction, |       and distribution as defined by Sections 1 through 9 of this document. |  |       \"Licensor\" shall mean the copyright owner or enti"
+  },
+  {
+    "repo": "Dahab-Tech/react-native-media-editor",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "The **React Native photo & video editor SDK** for Expo — customizable, RTL-first, free and MIT-licensed.",
+      "## License"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "The MIT License (MIT) |  | Copyright (c) 2026 DahabTech LLC |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do s"
+  },
+  {
+    "repo": "matteohcf/react-native-montra",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)",
+      "| License | MIT | MIT | MIT | MIT | commercial |",
+      "## License",
+      "[MIT](LICENSE)"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2026 Montra contributors |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do so, s"
+  },
+  {
+    "repo": "mltframework/shotcut",
+    "license_file": "master:COPYING",
+    "readme_license_lines": [
+      "## License"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "                    GNU GENERAL PUBLIC LICENSE |                        Version 3, 29 June 2007 |  |  Copyright (C) 2007 Free Software Foundation, Inc. <http://fsf.org/> |  Everyone is permitted to copy and distribute verbatim copies |  of this license document, but changing it is not allowed. |  |                             Preamble |  |   The GNU General Public License is a free, copyleft license for | software and other kinds of works. |  |   The licenses for most s"
+  },
+  {
+    "repo": "mifi/editly",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "- **TIP:** If you need catchy music for your video, have a look at [this YouTube](https://www.youtube.com/channel/UCht8qITGkBvXKsR1Byln-wA) or the [YouTube audio library](https://www.youtube.com/audiolibrary/music?nv=1). Then use [youtube-dl](https://github.com/ytdl-org/youtube-dl) to download the video, and then point `--audio-file-path` at the video file. _Be sure to respect their license!_"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2020 Mikael Finstad |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do so, subjec"
+  },
+  {
+    "repo": "slaycamera/luts",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "[![License: CC BY 4.0](https://img.shields.io/badge/license-CC%20BY%204.0-lightgrey.svg)](LICENSE)",
+      "Free to use in personal and commercial work under [CC BY 4.0](LICENSE): just credit",
+      "## License",
+      "[Creative Commons Attribution 4.0 International license](LICENSE) (CC BY 4.0)."
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "Attribution 4.0 International |  | ======================================================================= |  | Creative Commons Corporation (\"Creative Commons\") is not a law firm and | does not provide legal services or legal advice. Distribution of | Creative Commons public licenses does not create a lawyer-client or | other relationship. Creative Commons makes its licenses and related | information available on an \"as-is\" basis. Creative Commons gives no | warr"
+  },
+  {
+    "repo": "YahiaAngelo/Film-Luts",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "The LUTs shared in this repository are for creative and educational purposes only. The maintainer of this repository does not claim ownership of the LUTs and provides them as-is without any warranties. The LUTs might be subject to copyrights and trademarks of their respective owners, and it is the responsibility of the users to ensure that their use of these LUTs complies with all relevant laws and regulations.",
+      "## License",
+      "Unless specified otherwise, the content of this repository is shared under MIT License, which allows for both personal and commercial use, distribution, modification, and redistribution, under the condition that copyright and disclaimer notices are preserved. Please review the LICENSE file in this repository for more information."
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2024 Yahia |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do so, subject to the "
+  },
+  {
+    "repo": "google-ai-edge/mediapipe",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [],
+    "branch": "master",
+    "license_head": "                                 Apache License |                            Version 2.0, January 2004 |                         http://www.apache.org/licenses/ |  |    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION |  |    1. Definitions. |  |       \"License\" shall mean the terms and conditions for use, reproduction, |       and distribution as defined by Sections 1 through 9 of this document. |  |       \"Licensor\" shall mean the copyright owner or enti"
+  },
+  {
+    "repo": "PeterL1n/RobustVideoMatting",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "* [Sep 16 2021] Code is re-released under GPL-3.0 license."
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "                    GNU GENERAL PUBLIC LICENSE |                        Version 3, 29 June 2007 |  |  Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/> |  Everyone is permitted to copy and distribute verbatim copies |  of this license document, but changing it is not allowed. |  |                             Preamble |  |   The GNU General Public License is a free, copyleft license for | software and other kinds of works. |  |   The licenses for most "
+  },
+  {
+    "repo": "airbnb/lottie-android",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [],
+    "branch": "master",
+    "license_head": "                                 Apache License |                            Version 2.0, January 2004 |                         http://www.apache.org/licenses/ |  |    TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION |  |    1. Definitions. |  |       \"License\" shall mean the terms and conditions for use, reproduction, |       and distribution as defined by Sections 1 through 9 of this document. |  |       \"Licensor\" shall mean the copyright owner or enti"
+  },
+  {
+    "repo": "openai/whisper",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "## License",
+      "Whisper's code and model weights are released under the MIT License. See [LICENSE](https://github.com/openai/whisper/blob/main/LICENSE) for further details."
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2022 OpenAI |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do so, subject to the"
+  },
+  {
+    "repo": "ggerganov/whisper.cpp",
+    "license_file": "master:LICENSE",
+    "readme_license_lines": [
+      "[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)"
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "MIT License |  | Copyright (c) 2023-2026 The ggml authors |  | Permission is hereby granted, free of charge, to any person obtaining a copy | of this software and associated documentation files (the \"Software\"), to deal | in the Software without restriction, including without limitation the rights | to use, copy, modify, merge, publish, distribute, sublicense, and/or sell | copies of the Software, and to permit persons to whom the Software is | furnished to do so,"
+  },
+  {
+    "repo": "FFmpeg/FFmpeg",
+    "license_file": "master:LICENSE.md",
+    "readme_license_lines": [
+      "## License",
+      "FFmpeg codebase is mainly LGPL-licensed with optional components licensed under",
+      "GPL. Please refer to the LICENSE file for detailed information."
+    ],
+    "branch": "master",
+    "readme_branch": "master",
+    "license_head": "# License |  | Most files in FFmpeg are under the GNU Lesser General Public License version 2.1 | or later (LGPL v2.1+). Read the file `COPYING.LGPLv2.1` for details. Some other | files have MIT/X11/BSD-style licenses. In combination the LGPL v2.1+ applies to | FFmpeg. |  | Some optional parts of FFmpeg are licensed under the GNU General Public License | version 2 or later (GPL v2+). See the file `COPYING.GPLv2` for details. None of | these parts are used by defau"
+  }
+]

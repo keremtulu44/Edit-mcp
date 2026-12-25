@@ -1,0 +1,11 @@
+node_modules/
+build/
+.gradle/
+.cxx/
+local.properties
+*.iml
+.idea/
+*.hprof
+*.keystore
+*.jks
+.DS_Store
