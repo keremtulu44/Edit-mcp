@@ -1,0 +1,95 @@
+// Neurons — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/Neurons.glsl
+// Author: gre
+// License: MIT
+// Description: Glowing nerve cells appear over the outgoing picture and push out wavy dendrites that reach for each other until they join into a network; impulses race along them while the membranes clear and swell into the incoming picture
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float density; 
+
+uniform float glow; 
+
+uniform vec4 cellColor; 
+
+uniform vec4 pulseColor; 
+
+vec2 cellHash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  
+  p3 += dot(p3, p3.yzx + 3.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+vec4 transition(vec2 uv) {
+  
+  vec2 q = vec2((uv.x - 0.5) * ratio, uv.y - 0.5) * density + 20.0;
+  vec2 cell = floor(q);
+  float acc = 1e-9;
+  float nucleus = 9.0;
+  float core = 9.0;
+  float pulse = 99.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = cell + vec2(float(i), float(j));
+      vec2 h = cellHash(g + vec2(5.0, 0.0));
+      vec2 d = q - g - 0.5 - 0.44 * (h - 0.5);
+      float l = length(d);
+      nucleus = min(nucleus, l);
+      float a = atan(d.y, d.x) + h.x * 6.28318;
+      a += 0.45 * sin(a + h.y * 9.0) + 0.22 * sin(l * 9.0 + h.y * 20.0) * l;
+      float reach = (0.6 + 0.16 * sin(a * 3.0 + h.y * 30.0)) * smoothstep(0.0, 0.38, progress - 0.06 * h.y);
+      
+      float side = l * abs(sin(a * 3.5)) / 3.5;
+      float over = max(l - reach, 0.0);
+      
+      float arm = sqrt(side * side + over * over) + 1.5 * max(l - 0.9, 0.0);
+      acc += exp(-15.0 * (arm - 0.16 * exp(-l * 7.0)));
+      core = min(core, arm);
+      
+      float along = l + 0.2 - 1.15 * fract(h.x * 5.0 + progress * 2.2);
+      pulse = min(pulse, along * along * 90.0 + arm * arm * 1800.0);
+    }
+  }
+  float field = -log(acc) / 15.0;
+
+  float aa = 0.005 * density;
+  float early = 1.0 - min(progress / 0.2, 1.0);
+  float late = max(progress - 0.8, 0.0) / 0.2;
+  
+  float level = mix(-0.04, -0.17 - aa, early * early * early) + 0.05 * progress + 0.26 * pow(progress, 2.2)
+    + 0.44 * smoothstep(0.88, 1.0, progress);
+  float edge = field - level;
+  float inside = 1.0 - smoothstep(-aa, aa, edge);
+  float env = smoothstep(0.0, 0.03, progress) * (1.0 - late * late);
+  vec4 col = mix(getFromColor(uv), getToColor(uv), inside);
+
+  float strength = env * cellColor.a;
+  
+  float body = 0.75 * strength * inside * (1.0 - smoothstep(0.1, 0.5, progress));
+  vec3 flesh = cellColor.rgb * (0.55 + 0.6 * (1.0 - smoothstep(-0.12, 0.0, edge)));
+  col = mix(col, vec4(flesh, 1.0), body);
+  col.rgb *= 1.0 - 0.45 * strength * (1.0 - inside) * exp(-max(edge, 0.0) * 9.0);
+
+  float membrane = strength * glow * (0.55 * exp(-abs(edge) * 38.0) + 0.14 * exp(-abs(edge) * 9.0));
+  float impulse = env * pulseColor.a * glow * inside * (1.2 * exp(-pulse) + 0.18 * exp(-core * 45.0));
+  
+  col.rgb *= 1.0 - 0.6 * min(membrane + impulse, 1.0) * col.rgb * col.rgb;
+  col.rgb += cellColor.rgb * membrane + pulseColor.rgb * impulse;
+  col.rgb /= max(1.0, max(col.r, max(col.g, col.b)));
+
+  float spot = 0.85 * env * pulseColor.a * inside * (1.0 - smoothstep(0.0525 - aa * 0.6, 0.0525 + aa * 0.6, nucleus));
+  return mix(col, vec4(pulseColor.rgb, 1.0), spot);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

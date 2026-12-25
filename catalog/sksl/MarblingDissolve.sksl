@@ -1,0 +1,88 @@
+// MarblingDissolve — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/MarblingDissolve.glsl
+// Author: gre
+// License: MIT
+// Description: The incoming image floats onto the outgoing one in thin bands of ink that a rake drags into zigzags and a fine comb pulls into feathers, like marbled paper; the bands widen until they cover the frame and the combs pull back out, leaving the incoming image clean
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float tines; 
+
+uniform float pull; 
+
+uniform float bands; 
+
+uniform float veins; 
+
+const float CUSP = 0.12;
+
+const float COMB = 9.0;
+
+vec2 mirror(vec2 v) {
+  return 1.0 - abs(1.0 - mod(v, 2.0));
+}
+
+float drag(float t) {
+  float far = CUSP / (1.0 + CUSP);
+  return (CUSP / (t + CUSP) - far) / (1.0 - far);
+}
+
+float ease(float x) {
+  x = clamp(x, 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
+
+vec2 unrake(vec2 p, float rake, float comb) {
+  
+  float c = p.y * COMB;
+  float t = fract(c);
+  p.x -= comb * drag(2.0 * min(t, 1.0 - t));
+  
+  
+  float s = max(ratio, 1.0) / max(tines, 1.0);
+  float k = (p.x - 0.5 * ratio) / s;
+  float u = fract(k);
+  float side = mod(floor(k), 2.0) < 0.5 ? 1.0 : -1.0;
+  p.y -= rake * side * (drag(u) - drag(1.0 - u));
+  return p;
+}
+
+float bandPhase(vec2 q) {
+  return q.y * bands + 0.35 * sin(q.x * 2.3 + 1.0) + 0.2 * sin(q.x * 5.1 - q.y * 3.0);
+}
+
+vec4 transition(vec2 uv) {
+  float rake = pull * ease(progress / 0.35) * ease((1.0 - progress) / 0.35);
+  float comb = 0.6 * pull * ease((progress - 0.15) / 0.3) * ease((0.85 - progress) / 0.3);
+  vec2 p = vec2(uv.x * ratio, uv.y);
+  vec2 q = unrake(p, rake, comb);
+  
+  float e = 0.001;
+  float ph = bandPhase(q);
+  float gx = bandPhase(unrake(p + vec2(e, 0.0), rake, comb)) - ph;
+  float gy = bandPhase(unrake(p + vec2(0.0, e), rake, comb)) - ph;
+  float aa = max(length(vec2(gx, gy)), 0.002);
+  float cover = ease((progress - 0.08) / 0.84);
+  
+  float w = cover * (0.5 + 2.0 * aa) - aa;
+  float d = abs(fract(ph) - 0.5); 
+  float m = 1.0 - smoothstep(w - aa, w + aa, d);
+  vec2 suv = mirror(vec2(q.x / ratio, q.y));
+  vec4 col = mix(getFromColor(suv), getToColor(suv), m);
+  float line = 1.0 - smoothstep(0.0, 2.5 * aa + 0.02, abs(d - w));
+  float show = veins * 4.0 * cover * (1.0 - cover); 
+  col.rgb *= 1.0 - 0.6 * show * line;
+  return col;
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

@@ -1,0 +1,101 @@
+// SpeedLines — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/SpeedLines.glsl
+// Author: gre
+// License: MIT
+// Description: Comic-style speed lines shoot in from the edges of the frame toward a focus point as the outgoing image punches in; at the peak it cuts to the incoming image, which settles back as the lines retract to the edges
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform vec2 center; 
+
+uniform vec4 lineColor; 
+
+uniform float density; 
+
+uniform float focus; 
+
+uniform float zoom; 
+
+const float PI = 3.141592653589793;
+const float AA = 0.0012;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float reachOf(float h) {
+  float d = 0.05 * h;
+  float a = 1.0 - clamp((progress - d) / 0.4, 0.0, 1.0);
+  float b = clamp((progress - 0.5 - d) / 0.4, 0.0, 1.0);
+  return (1.0 - a * a * a) * (1.0 - b * b * b);
+}
+
+float layer(float a, float e, float r, float n, float seed, float E) {
+  
+  float cell = mod(floor(a * n), n);
+  float h1 = hash12(vec2(cell, seed));
+  float h2 = hash12(vec2(cell, seed + 7.0));
+  float h3 = hash12(vec2(cell, seed + 13.0));
+  float on = step(0.22, h1);
+  float h4 = hash12(vec2(cell, seed + 50.0 + floor(progress * 12.0)));
+  
+  
+  float len = 1.0 - 0.85 * h2 * h2 - 0.15 * h4;
+  float tipPeak = E * (1.0 - (1.0 - focus) * (0.55 + 0.45 * len));
+  float tip = mix(E + 0.05, tipPeak, reachOf(h3));
+  float t = clamp((e - tip) / max(E * (0.2 + 0.5 * h2), 1e-4), 0.0, 1.0);
+  float cellWidth = 2.0 * PI * r / n;
+  
+  float offset = 0.3 + 0.4 * h3;
+  float width = min(cellWidth * (0.06 + 0.22 * h1) * sqrt(t), (0.5 - abs(offset - 0.5)) * cellWidth - AA);
+  float across = abs(fract(a * n) - offset) * cellWidth;
+  return on * (1.0 - smoothstep(width - AA, width + AA, across)) * step(tip, e);
+}
+
+vec4 transition(vec2 uv) {
+  float p = progress;
+  vec2 asp = vec2(ratio, 1.0);
+  vec2 d = (uv - center) * asp;
+  float r = length(d);
+  
+  float a = atan(d.y, d.x + 1e-6) / (2.0 * PI) + 0.5;
+  
+  
+  float e = length((uv - center) * 2.0);
+  
+  
+  vec2 w = uv - center;
+  vec2 room = vec2(w.x > 0.0 ? 1.0 - center.x : center.x, w.y > 0.0 ? 1.0 - center.y : center.y);
+  vec2 exits = room / max(abs(w), vec2(1e-6));
+  float E = e * min(exits.x, exits.y);
+
+  float k = p < 0.5 ? smoothstep(0.0, 0.5, p) : 1.0 - smoothstep(0.5, 1.0, p);
+  float s = 1.0 - zoom * k * k;
+  
+  vec2 q = center + (uv - center) * s;
+  vec4 c = p < 0.5 ? getFromColor(q) : getToColor(q);
+
+  
+  float n = max(floor(density), 2.0);
+  float l = layer(a, e, r, n, 1.0, E);
+  l = max(l, layer(fract(a + 0.5 / n), e, r, n, 31.0, E));
+  l *= lineColor.a;
+
+  vec4 pc = vec4(c.rgb * c.a, c.a);
+  pc = pc * (1.0 - l) + vec4(lineColor.rgb, 1.0) * l;
+  return pc.a > 0.0 ? vec4(pc.rgb / pc.a, pc.a) : vec4(0.0);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

@@ -1,0 +1,47 @@
+// Anodize — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/Anodize.glsl
+// Author: gre
+// License: MIT
+// Description: The outgoing picture is anodized like titanium: as the voltage climbs, interference colors run over it through bronze, purple, blue, gold, pink and green, its bright and dark parts a step apart so its shapes stay readable, and under the running colors it becomes the incoming picture, which loses the oxide and gets its own colors back
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float voltage; 
+
+uniform float relief; 
+
+vec3 anFilm(float d) {
+  
+  vec3 c = 0.5 + 0.5 * cos(6.2832 * 2.0 * d / vec3(0.62, 0.54, 0.46) + 3.1416);
+  return mix(vec3(0.62, 0.6, 0.57), c, smoothstep(0.0, 0.12, d));
+}
+
+vec4 transition(vec2 uv) {
+  vec4 a = getFromColor(uv);
+  vec4 b = getToColor(uv);
+  float p = progress;
+  vec3 lw = vec3(0.299, 0.587, 0.114);
+  float la = dot(a.rgb, lw), lb = dot(b.rgb, lw);
+  float sw = smoothstep(0.35, 0.65, p);
+  float l = mix(la, lb, sw);
+  float env = sin(3.14159 * p);
+  env = smoothstep(0.0, 1.0, min(env * 1.6, 1.0));
+  
+  float d = voltage * 0.45 * p + relief * 0.32 * l * env;
+  vec3 metal = mix(anFilm(d), vec3(1.0), 0.15) * (0.55 + 0.6 * l) + 0.1 * l * l;
+  vec3 base = mix(a.rgb, b.rgb, sw);
+  vec3 col = mix(base, metal, env);
+  return vec4(clamp(col, 0.0, 1.0), mix(a.a, b.a, sw));
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

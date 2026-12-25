@@ -1,0 +1,464 @@
+[
+ {
+  "id": "glt_block_slide",
+  "name_tr": "Block Kaydırma Geçişi",
+  "description_tr": "Block Kaydırma Geçişi: geçiş, kaydırma, yakınlaşma temalı geçiş; 5 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "slide",
+   "blocks",
+   "grid",
+   "directional",
+   "zoom"
+  ],
+  "keywords_tr": [
+   "geçiş",
+   "kaydırma",
+   "yakınlaşma"
+  ],
+  "keywords_en": [
+   "blocks",
+   "directional",
+   "gl-transition",
+   "grid",
+   "slide",
+   "transition",
+   "zoom"
+  ],
+  "moods": [
+   "enerjik"
+  ],
+  "purposes": [
+   "geçiş",
+   "odak"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/BlockSlide.sksl"
+  },
+  "min_sdk": 26,
+  "params": [
+   {
+    "name": "grid",
+    "label_tr": "grid",
+    "type": "float",
+    "default": [
+     5,
+     4
+    ],
+    "keyframeable": true
+   },
+   {
+    "name": "direction",
+    "label_tr": "direction",
+    "type": "vec2",
+    "default": [
+     1,
+     0
+    ],
+    "keyframeable": true
+   },
+   {
+    "name": "stagger",
+    "label_tr": "stagger",
+    "type": "float",
+    "default": 0.6,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 0.95
+   },
+   {
+    "name": "zoom",
+    "label_tr": "zoom",
+    "type": "float",
+    "default": 0.35,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 0.9
+   },
+   {
+    "name": "background",
+    "label_tr": "background",
+    "type": "vec4",
+    "default": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 0.9
+   }
+  ],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/BlockSlide.glsl",
+   "commit": "938f483",
+   "author": "gre"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/BlockSlide.png",
+  "file_url": "shaders/sksl/BlockSlide.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "6f9367fbe02a145c",
+  "version": "1.0.0"
+ },
+ {
+  "id": "glt_duotone_fade",
+  "name_tr": "Duotone Solma Geçişi",
+  "description_tr": "Duotone Solma Geçişi: geçiş, karanlık temalı geçiş; 4 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "color",
+   "duotone",
+   "print",
+   "poster",
+   "gradient-map",
+   "luminance"
+  ],
+  "keywords_tr": [
+   "geçiş",
+   "karanlık"
+  ],
+  "keywords_en": [
+   "color",
+   "duotone",
+   "gl-transition",
+   "gradient-map",
+   "luminance",
+   "poster",
+   "print",
+   "transition"
+  ],
+  "moods": [
+   "karanlık"
+  ],
+  "purposes": [
+   "atmosfer"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/DuotoneFade.sksl"
+  },
+  "min_sdk": 26,
+  "params": [
+   {
+    "name": "shadowInk",
+    "label_tr": "shadowInk",
+    "type": "vec4",
+    "default": [
+     0.11,
+     0.09,
+     0.46,
+     1
+    ],
+    "keyframeable": true
+   },
+   {
+    "name": "highlightInk",
+    "label_tr": "highlightInk",
+    "type": "vec4",
+    "default": [
+     1,
+     0.45,
+     0.62,
+     1
+    ],
+    "keyframeable": true
+   },
+   {
+    "name": "contrast",
+    "label_tr": "contrast",
+    "type": "float",
+    "default": 0.6,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 1.0
+   },
+   {
+    "name": "grain",
+    "label_tr": "grain",
+    "type": "float",
+    "default": 0.4,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 1.0
+   }
+  ],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/DuotoneFade.glsl",
+   "commit": "938f483",
+   "author": "gre"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/DuotoneFade.png",
+  "file_url": "shaders/sksl/DuotoneFade.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "5a8a9f144911be06",
+  "version": "1.0.0"
+ },
+ {
+  "id": "glt_fade_color",
+  "name_tr": "Solma Renk Geçişi",
+  "description_tr": "Solma Renk Geçişi: geçiş, solma temalı geçiş; 2 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "fade",
+   "color"
+  ],
+  "keywords_tr": [
+   "geçiş",
+   "solma"
+  ],
+  "keywords_en": [
+   "color",
+   "fade",
+   "gl-transition",
+   "transition"
+  ],
+  "moods": [
+   "sakin"
+  ],
+  "purposes": [
+   "giriş"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/FadeColor.sksl"
+  },
+  "min_sdk": 26,
+  "params": [
+   {
+    "name": "color",
+    "label_tr": "color",
+    "type": "vec4",
+    "default": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "keyframeable": true
+   },
+   {
+    "name": "colorPhase",
+    "label_tr": "colorPhase",
+    "type": "float",
+    "default": 0.4,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 1.0
+   }
+  ],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/FadeColor.glsl",
+   "commit": "938f483",
+   "author": "gre"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/FadeColor.png",
+  "file_url": "shaders/sksl/FadeColor.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "3f45247921b6d120",
+  "version": "1.0.0"
+ },
+ {
+  "id": "glt_fade_grayscale",
+  "name_tr": "Solma Grayscale Geçişi",
+  "description_tr": "Solma Grayscale Geçişi: geçiş, solma temalı geçiş; 1 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "fade",
+   "grayscale",
+   "color"
+  ],
+  "keywords_tr": [
+   "geçiş",
+   "solma"
+  ],
+  "keywords_en": [
+   "color",
+   "fade",
+   "gl-transition",
+   "grayscale",
+   "transition"
+  ],
+  "moods": [
+   "sakin"
+  ],
+  "purposes": [
+   "giriş"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/FadeGrayscale.sksl"
+  },
+  "min_sdk": 26,
+  "params": [
+   {
+    "name": "intensity",
+    "label_tr": "intensity",
+    "type": "float",
+    "default": 0.3,
+    "keyframeable": true,
+    "min": 0.0,
+    "max": 1.0
+   }
+  ],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/FadeGrayscale.glsl",
+   "commit": "938f483",
+   "author": "gre"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/FadeGrayscale.png",
+  "file_url": "shaders/sksl/FadeGrayscale.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "28520f0da6fb3651",
+  "version": "1.0.0"
+ },
+ {
+  "id": "glt_fade",
+  "name_tr": "Solma Geçişi",
+  "description_tr": "Solma Geçişi: doğrusal, geçiş, solma temalı geçiş; 0 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "fade",
+   "blend"
+  ],
+  "keywords_tr": [
+   "doğrusal",
+   "geçiş",
+   "solma"
+  ],
+  "keywords_en": [
+   "blend",
+   "fade",
+   "gl-transition",
+   "transition"
+  ],
+  "moods": [
+   "sakin"
+  ],
+  "purposes": [
+   "geçiş",
+   "giriş"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/Fade.sksl"
+  },
+  "min_sdk": 26,
+  "params": [],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/Fade.glsl",
+   "commit": "938f483",
+   "author": "gre"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/Fade.png",
+  "file_url": "shaders/sksl/Fade.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "0ef3d25e3ed3e215",
+  "version": "1.0.0"
+ },
+ {
+  "id": "glt_slide_away_right",
+  "name_tr": "Kaydırma Away Right Geçişi",
+  "description_tr": "Kaydırma Away Right Geçişi: geçiş, kaydırma temalı geçiş; 0 ayarlanabilir parametre, Skia/SkSL ile cihazda çalışır.",
+  "category": "transition",
+  "type": "transition_between",
+  "tags": [
+   "slide",
+   "horizontal",
+   "blend"
+  ],
+  "keywords_tr": [
+   "geçiş",
+   "kaydırma"
+  ],
+  "keywords_en": [
+   "blend",
+   "gl-transition",
+   "horizontal",
+   "slide",
+   "transition"
+  ],
+  "moods": [
+   "enerjik"
+  ],
+  "purposes": [
+   "geçiş"
+  ],
+  "engine": "sksl",
+  "engines_available": {
+   "sksl": "shaders/sksl/SlideAwayRight.sksl"
+  },
+  "min_sdk": 26,
+  "params": [],
+  "requires_textures": [],
+  "performance": "light",
+  "license": {
+   "spdx": "MIT",
+   "verified_from_file": "master:LICENSE + dosya başlığı // License: MIT",
+   "notice": "master:LICENSE + dosya başlığı // License: MIT"
+  },
+  "source": {
+   "repo": "gl-transitions/gl-transitions",
+   "file": "transitions/SlideAwayRight.glsl",
+   "commit": "938f483",
+   "author": "lizhongjian"
+  },
+  "attribution_required": false,
+  "preview_url": "previews/SlideAwayRight.png",
+  "file_url": "shaders/sksl/SlideAwayRight.sksl",
+  "cache_policy": "bundled_seed",
+  "dedupe_hash": "0bad6d82d53b3038",
+  "version": "1.0.0"
+ }
+]

@@ -1,0 +1,60 @@
+// Denoise — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/Denoise.glsl
+// Author: gre
+// License: MIT
+// Description: Colored grain rises over the outgoing image while its detail melts into soft blobs, like the first steps of an image generator; then the sampler runs backward and the incoming image is generated out of the noise, broad colored masses first and fine detail last
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float steps; 
+
+uniform float grain; 
+
+uniform float strength; 
+
+vec3 hash3(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+vec2 mirror(vec2 v) {
+  return 1.0 - abs(1.0 - mod(v, 2.0));
+}
+
+vec4 transition(vec2 uv) {
+  float sigma = strength * sin(3.14159265 * progress);
+  
+  float signal = sqrt(max(1.0 - sigma * sigma, 0.0));
+  float m = smoothstep(0.18, 0.74, progress);
+  float r = 0.12 * sigma * sigma;
+  vec2 cell = floor(uv * vec2(ratio, 1.0) * grain);
+  float spin = 6.2831853 * hash3(vec3(cell, -5.0)).x;
+  vec4 a0 = getFromColor(uv), b0 = getToColor(uv);
+  vec4 a = a0, b = b0;
+  for (int i = 1; i < 13; i++) {
+    float fi = float(i);
+    
+    float t = fi * 2.39996 + spin;
+    vec2 s = mirror(uv + r * sqrt(fi / 12.0) * vec2(cos(t) / ratio, sin(t)));
+    a += getFromColor(s);
+    b += getToColor(s);
+  }
+  vec4 x0 = mix(a, b, m) / 13.0;
+  float k = floor(progress * steps);
+  vec3 n = hash3(vec3(cell, k)) + hash3(vec3(cell + 17.0, k + 3.1)) + hash3(vec3(cell - 9.0, k + 7.7)) - 1.5;
+  vec3 x = signal * (x0.rgb * 2.0 - 1.0) + sigma * 1.1 * n;
+  return vec4(clamp(x * 0.5 + 0.5, 0.0, 1.0), x0.a);
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

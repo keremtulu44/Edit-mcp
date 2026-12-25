@@ -1,0 +1,66 @@
+// KineticStripes — generated from https://github.com/gl-transitions/gl-transitions/blob/master/transitions/KineticStripes.glsl
+// Author: gre
+// License: MIT
+// Description: Bold diagonal op-art barber-pole ribbons twist and expand continuously across the frame, each stripe acting as a clean window onto the incoming image until they widen seamlessly to cover the frame
+
+uniform shader _from;
+uniform shader _to;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+
+vec4 getFromColor(vec2 uv) { return vec4(unpremul(_from.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+vec4 getToColor(vec2 uv) { return vec4(unpremul(_to.eval(vec2(uv.x, 1.0 - uv.y) * _resolution))); }
+
+uniform float stripes; 
+
+uniform float angle; 
+
+uniform float twist; 
+
+const float PI = 3.14159265359;
+
+vec4 transition(vec2 uv) {
+  float env = sin(progress * PI);
+  vec2 p = (uv - 0.5) * vec2(ratio, 1.0);
+
+  
+  float theta = angle + twist * length(p) * progress;
+  vec2 dir = vec2(cos(theta), sin(theta));
+  vec2 perp = vec2(-dir.y, dir.x);
+
+  float across = dot(p, dir);
+  float along = dot(p, perp);
+
+  float scaled = across * stripes;
+  float bandId = floor(scaled);
+  float bandPos = fract(scaled);
+  float alt = mod(bandId, 2.0) * 2.0 - 1.0;
+
+  float aa = 0.015;
+  float ripple = 0.04 * sin(along * 5.0 * alt + progress * 6.2831853 * alt) * env;
+  float halfWidth = mix(-0.02, 0.52, progress) + ripple;
+  float dist = abs(bandPos - 0.5);
+
+  float mask = smoothstep(halfWidth + aa, halfWidth - aa, dist);
+
+  
+  vec2 driftDir = perp * alt * 0.045;
+  vec2 fromUV = clamp(uv - driftDir * progress, 0.0, 1.0);
+  vec2 toUV = clamp(uv + driftDir * (1.0 - progress), 0.0, 1.0);
+
+  vec4 fromCol = getFromColor(fromUV);
+  vec4 toCol = getToColor(toUV);
+  vec4 result = mix(fromCol, toCol, mask);
+
+  float edge = smoothstep(aa * 2.8, 0.0, abs(dist - halfWidth)) * env;
+  result.rgb += vec3(0.14) * edge * result.a;
+
+  return result;
+}
+
+half4 main(float2 _coord) {
+  vec2 _uv = _coord / _resolution;
+  vec4 _c = clamp(transition(vec2(_uv.x, 1.0 - _uv.y)), 0.0, 1.0);
+  return half4(_c.rgb * _c.a, _c.a);
+}

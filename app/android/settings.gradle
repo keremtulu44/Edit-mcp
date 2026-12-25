@@ -1,0 +1,6 @@
+pluginManagement { includeBuild("../node_modules/@react-native/gradle-plugin") }
+plugins { id("com.facebook.react.settings") }
+// Yerel Kotlin motoru MainApplication içinde elle kayıtlı; autolink CLI gereksiz.
+rootProject.name = 'ClipMcp'
+include ':app'
+includeBuild('../node_modules/@react-native/gradle-plugin')

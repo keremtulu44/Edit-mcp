@@ -1,0 +1,21 @@
+{
+  "name": "clipmcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ClipMcp mobil video editörü ve Cloudflare köprüsü",
+  "scripts": {
+    "setup": "npm --prefix app ci && npm --prefix cloudflare ci",
+    "test": "npm --prefix app test -- --runInBand && npm --prefix cloudflare test",
+    "test:kotlin": "python3 scripts/test-kotlin.py",
+    "build": "npm --prefix app run build && npm --prefix cloudflare run build",
+    "dev": "npm --prefix cloudflare run dev",
+    "apk": "python3 scripts/build-sandbox.py",
+    "archive": "node scripts/source-archive.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@postar/apktool-node": "^0.3.4"
+  }
+}
