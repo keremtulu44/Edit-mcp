@@ -29,6 +29,8 @@ Sandbox’ta standart Gradle derlemesi Maven/Google plugin bağlantısı nedeniy
 
 APK dosyası `artifacts/ClipMcp-v2.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v2.apk.sha256`. İmza sertifikası, tarihsel APK ile aynıdır. Eski APK ve yeni APK aynı paket adı taşıdığından güncelleme yapılabilir; farklı sertifika ile imzalarsanız Android güncellemeyi reddeder.
 
+Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0fJn6ZbP5itV5ge_tGhf1OxLDY8EGWK/view), [temiz kaynak ZIP](https://drive.google.com/file/d/1t2oOFoC56gLV6sr1IxBbv2ZSmIjgkOkC/view), [doğrulama raporu](https://drive.google.com/file/d/1vfsZjnDIYPEdRlWH6q-Vr5GXn0bcsFFT/view), [GitHub sürüm notları](https://github.com/keremtulu44/Edit-mcp/releases/tag/v2.0.0). Drive bağlantıları klasör erişim izinlerini izler; GitHub release asset yüklemesi bu sandbox ağında engellendiği için dosyalar Drive’a da yüklendi.
+
 ## Cloudflare
 
 1. `npm --prefix cloudflare run build` — gerçek deploy olmadan Worker, Durable Object ve statik katalog derlenir.
