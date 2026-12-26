@@ -1,8 +1,9 @@
 import React from 'react';
-import {NativeModules} from 'react-native';
+import {AppState, NativeModules, Text, TouchableOpacity} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
-import {beforeEach, expect, it, jest} from '@jest/globals';
+import {afterEach, beforeEach, expect, it, jest} from '@jest/globals';
 import App, {call} from '../App';
+import {bridgeSocketUrl, executeBridgeMessage, normalizeBridgeUrl, validateBridgeToken} from '../bridge';
 
 const project = {id:'proj_test',version:1,tracks:[{id:'track_v1',type:'video',blend_mode:'normal',clips:[]}],settings:{width:1280,height:720}};
 const mockEngine = {
@@ -13,21 +14,86 @@ const mockEngine = {
   getFrames: jest.fn(async () => JSON.stringify({frames:[]})),
   getCatalogSeed: jest.fn(async () => '[]'),
   pickMedia: jest.fn(async () => JSON.stringify({cancelled:true})),
+  getBridgeConfig: jest.fn(async () => JSON.stringify({url:'',token:''})),
+  saveBridgeConfig: jest.fn(async () => JSON.stringify({saved:true})),
+  clearBridgeConfig: jest.fn(async () => JSON.stringify({cleared:true})),
+  setAgentEnabled: jest.fn(async () => JSON.stringify({agent_enabled:true})),
+  takeover: jest.fn(async () => JSON.stringify({takeover:true})),
+  bridgeRequest: jest.fn(async () => JSON.stringify({ok:true})),
+  applyOps: jest.fn(async () => JSON.stringify({version_after:2})),
 };
+const originalWebSocket=global.WebSocket,originalFetch=global.fetch;
+let sockets:any[]=[];
+class FakeSocket {
+  readyState=0;onopen:any;onclose:any;onerror:any;onmessage:any;sent:any[]=[];
+  constructor(public url:string,public protocols:any,public options:any){sockets.push(this);}
+  send(data:string){this.sent.push(data);}
+  close(){this.readyState=3;this.onclose?.();}
+  open(){this.readyState=1;this.onopen?.();}
+}
 
-beforeEach(() => { NativeModules.EditorEngine = mockEngine; jest.clearAllMocks(); });
-
-it('renders ClipMcp and calls native Promise methods without callback arguments', async () => {
-  let tree: any;
-  await act(async () => { tree = renderer.create(<App />); });
-  expect(JSON.stringify(tree.toJSON())).toContain('ClipMcp Editör');
-  expect(mockEngine.getProjectState).toHaveBeenCalledWith();
-  expect(mockEngine.getFrames).toHaveBeenCalledWith('[1500]',480);
-  await act(async () => { tree.unmount(); });
+beforeEach(() => {
+  NativeModules.EditorEngine=mockEngine; sockets=[]; global.WebSocket=FakeSocket as any; global.fetch=jest.fn(async()=>({ok:true,json:async()=>({saved:true,version:1})})) as any;
+  jest.clearAllMocks(); mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'',token:''}));
 });
 
-it('parses native JSON and preserves plain results', async () => {
-  expect(await call('getProjectState')).toEqual(project);
-  NativeModules.EditorEngine = {...mockEngine, plain: jest.fn(async () => 'ok')};
-  expect(await call('plain')).toBe('ok');
+afterEach(() => {global.WebSocket=originalWebSocket;global.fetch=originalFetch;});
+
+it('renders ClipMcp and calls native Promise methods without callback arguments', async () => {
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  expect(JSON.stringify(tree.toJSON())).toContain('ClipMcp Editör');expect(mockEngine.getProjectState).toHaveBeenCalledWith();expect(mockEngine.getFrames).toHaveBeenCalledWith('[1500]',480);
+  await act(async()=>{tree.unmount();});
+});
+
+it('parses native JSON and preserves plain results',async()=>{
+  expect(await call('getProjectState')).toEqual(project);NativeModules.EditorEngine={...mockEngine,plain:jest.fn(async()=> 'ok')};expect(await call('plain')).toBe('ok');
+});
+
+it('normalizes HTTPS URLs, rejects token leakage in URLs, and builds a single-project socket',()=>{
+  expect(normalizeBridgeUrl(' https://bridge.example.workers.dev/ ')).toBe('https://bridge.example.workers.dev');
+  expect(()=>normalizeBridgeUrl('https://bridge.example.workers.dev?token=bad')).toThrow();
+  expect(()=>validateBridgeToken('bad token')).toThrow();
+  expect(bridgeSocketUrl('https://bridge.example.workers.dev','proj_test')).toBe('wss://bridge.example.workers.dev/ws?project_id=proj_test');
+});
+
+it('restores the shared token and auto-connects without pairing or automatic backup',async()=>{
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  expect(sockets).toHaveLength(1);expect(sockets[0].url).toBe('wss://bridge.example.workers.dev/ws?project_id=proj_test');expect(sockets[0].options.headers.Authorization).toBe('Bearer fixture-token');
+  await act(async()=>{sockets[0].open();});expect(sockets[0].sent.some((x:string)=>x.includes('sync_backup'))).toBe(false);expect(global.fetch).not.toHaveBeenCalled();
+  await act(async()=>{tree.unmount();});
+});
+
+it('forwards reads and forces agent source for destructive operations',async()=>{
+  const invoke=jest.fn(async()=>({ok:true}));
+  await executeBridgeMessage({type:'request',action:'get_project',payload:{}},invoke);expect(invoke).toHaveBeenCalledWith('bridgeRequest','get_project','{}');
+  await executeBridgeMessage({type:'op',payload:{base_version:1,ops:[{type:'delete'}],source:'insan'}},invoke);
+  expect(JSON.parse((invoke.mock.calls[1] as any[])[1])).toMatchObject({source:'ajan',ops:[{type:'delete'}]});
+});
+
+it('shows token fields instead of pairing and offers explicit manual backup',async()=>{
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  await act(async()=>{tab.props.onPress();});const text=JSON.stringify(tree.toJSON());
+  expect(text).toContain('CLIPMCP_BRIDGE_TOKEN');expect(text).toContain('Şimdi Yedekle (manuel)');expect(text).not.toContain('6 Haneli');
+  await act(async()=>{tree.unmount();});
+});
+
+it('disconnects in background and reconnects in foreground without automatic backup',async()=>{
+  let listener:any;const spy=jest.spyOn(AppState,'addEventListener').mockImplementation((_event:any,cb:any)=>{listener=cb;return {remove:()=>{}} as any;});
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});expect(sockets).toHaveLength(1);
+  await act(async()=>{listener('background');});expect(sockets[0].readyState).toBe(3);
+  await act(async()=>{listener('active');});expect(sockets).toHaveLength(2);expect(global.fetch).not.toHaveBeenCalled();
+  await act(async()=>{tree.unmount();});spy.mockRestore();
+});
+
+it('sends backup only when the manual button is pressed',async()=>{
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  await act(async()=>{tab.props.onPress();});expect(global.fetch).not.toHaveBeenCalled();
+  const button=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('Şimdi Yedekle (manuel)'));
+  await act(async()=>{button.props.onPress();});expect(global.fetch).toHaveBeenCalledWith('https://bridge.example.workers.dev/backup',expect.objectContaining({method:'POST'}));
+  await act(async()=>{tree.unmount();});
 });

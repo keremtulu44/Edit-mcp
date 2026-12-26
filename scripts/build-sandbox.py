@@ -50,14 +50,24 @@ def main():
     kotlin=TOOLS/'kotlin-classes'; reset(kotlin)
     compiler=os.environ.get('KOTLIN_COMPILER_JAR')
     if compiler: compiler=Path(compiler)
-    else: compiler=next((gradle/'lib').glob('kotlin-compiler-embeddable-*.jar'),None)
-    stdlib=next((gradle/'lib').glob('kotlin-stdlib-*.jar'),None)
+    else:
+        glib=(gradle/'lib')
+        compiler=next(glib.glob('kotlin-compiler-embeddable-*.jar'),None) or next(glib.glob('kotlin-compiler.jar'),None)
+    stdlib=next((gradle/'lib').glob('kotlin-stdlib.jar'),None) or next((gradle/'lib').glob('kotlin-stdlib-*.jar'),None)
     if not compiler or not stdlib: raise SystemExit('Gradle dağıtımında Kotlin derleyicisi bulunamadı; GRADLE_HOME ayarlayın.')
     sources=sorted((ROOT/'app/android/app/src/main/java/com/clipforge/engine').glob('*.kt'))
-    run([jdk/'bin/java','-cp',str(gradle/'lib')+'/*','org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-classpath',os.pathsep.join(map(str,[sdk/'platforms/android-34/android.jar',stdlib,stubjar])),'-d',kotlin,*sources],env)
+    # -Xlambdas=class: dex hatti AGP desugaring kullanmadigi icin LambdaMetafactory
+    # (invokedynamic) lambda'lari dexlenemez; eski anonim sinif lambdalari zorunlu.
+    run([jdk/'bin/java','-cp',str(gradle/'lib')+'/*','org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-jvm-target','1.8','-Xlambdas=class','-classpath',os.pathsep.join(map(str,[sdk/'platforms/android-34/android.jar',stdlib,stubjar])),'-d',kotlin,*sources],env)
     enginejar=TOOLS/'engine.jar'; run([jdk/'bin/jar','cf',enginejar,'-C',kotlin,'.'],env)
     dexdir=TOOLS/'kotlin-dex'; reset(dexdir)
-    run([jdk/'bin/java','-cp',sdk/'build-tools/34.0.0/lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--output',dexdir,enginejar],env)
+    d8jar=sdk/'build-tools/34.0.0/lib/d8.jar'
+    if d8jar.exists():
+        run([jdk/'bin/java','-cp',d8jar,'com.android.tools.r8.D8','--min-api','26','--output',dexdir,enginejar],env)
+    else:
+        dxjar=sdk/'build-tools/34.0.0/lib/dx.jar'
+        if not dxjar.exists(): raise SystemExit('d8.jar veya dx.jar bulunamadi; build-tools kurulmali.')
+        run([jdk/'bin/java','-cp',dxjar,'com.android.dx.command.Main','--dex','--no-strict','--output',dexdir/'classes.dex',enginejar],env)
     tiny=TOOLS/'engine.apk'
     with zipfile.ZipFile(base) as src, zipfile.ZipFile(tiny,'w',zipfile.ZIP_DEFLATED) as out:
         for name in ['AndroidManifest.xml','resources.arsc']: out.writestr(name,src.read(name))

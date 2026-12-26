@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
-  ActivityIndicator, Alert, NativeModules, Pressable, ScrollView,
+  ActivityIndicator, Alert, AppState, NativeModules, ScrollView,
   Image as PreviewImage, StyleSheet, Text, TextInput, TouchableOpacity,
   useWindowDimensions, View,
 } from 'react-native';
+import {bridgeHeaders, bridgeSocketUrl, executeBridgeMessage, mutatesProject, normalizeBridgeUrl, validateBridgeToken} from './bridge';
 
 const engine = () => NativeModules.EditorEngine;
 export const call = async <T,>(fn: string, ...args: any[]): Promise<T> => {
@@ -42,19 +43,25 @@ export default function App() {
   const [selected, setSelected] = useState<{trackId: string; clipId: string} | null>(null);
   const [opLog, setOpLog] = useState<OpLogItem[]>([]);
   const [cap, setCap] = useState<Cap | null>(null);
-  const [pair, setPair] = useState<any>(null);
-  const [approval, setApproval] = useState<any>(null);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [exportJob, setExportJob] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('Hazır');
   const [textDraft, setTextDraft] = useState('ClipMcp · AI ile düzenlendi');
   const [bridgeUrl, setBridgeUrl] = useState('');
+  const [bridgeToken, setBridgeToken] = useState('');
   const [bridgeState, setBridgeState] = useState<'offline' | 'connecting' | 'online'>('offline');
   const playTimer = useRef<any>(null);
   const socket = useRef<any>(null);
-  const bridgeIdentity = useRef<any>(null);
+  const bridgeConfig = useRef<{url: string; token: string} | null>(null);
   const reconnectTimer = useRef<any>(null);
+  const heartbeatTimer = useRef<any>(null);
+  const reconnectDelay = useRef(5000);
+  const manualDisconnect = useRef(false);
+  const appActive = useRef(true);
+  const lastPong = useRef(0);
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
 
   const refresh = useCallback(async () => {
     const [p, l, c] = await Promise.all([
@@ -63,7 +70,6 @@ export default function App() {
       call<Cap>('getCapabilities'),
     ]);
     setProject(p); setOpLog(l); setCap(c);
-    setApproval(c.approval_pending ? {summary_tr:c.approval_summary || 'AI op paketi'} : null);
     return p;
   }, []);
 
@@ -110,83 +116,128 @@ export default function App() {
     const id = setInterval(async () => {
       try {
         const s = await call<any>('exportStatus', exportJob.job_id);
-        setExportJob(s);
+        setExportJob((prev: any) => ({...s, job_id: s.job_id ?? prev?.job_id}));
         if (s.state === 'done') setStatus('Export tamamlandı: ' + s.output_path);
       } catch (e: any) { setStatus(e.message); clearInterval(id); }
     }, 500);
     return () => clearInterval(id);
   }, [tab, exportJob]);
 
-  const syncBackup = useCallback(async () => {
-    if (socket.current?.readyState !== 1) return;
-    try {
-      const [p, log] = await Promise.all([call<Project>('getProjectState'), call<OpLogItem[]>('getOpLog', 25)]);
-      socket.current.send(JSON.stringify({type:'sync_backup',project_json:JSON.stringify(p),version:p.version,op_log:log}));
-    } catch (e: any) { setStatus('Yedek gönderilemedi: ' + e.message); }
+  const closeSocket = useCallback(() => {
+    if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+    if (heartbeatTimer.current) clearInterval(heartbeatTimer.current);
+    reconnectTimer.current = null; heartbeatTimer.current = null;
+    if (socket.current) { socket.current.onclose = null; socket.current.close(); socket.current = null; }
   }, []);
 
-  const connectBridge = useCallback((base: string, identity: any) => {
-    if (socket.current) { socket.current.onclose = null; socket.current.close(); }
-    if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-    const wsBase = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
-    const url = `${wsBase}/ws?project_id=${encodeURIComponent(identity.project_id)}`;
+  const connectRef = useRef<(config: {url: string; token: string}) => void>(() => undefined);
+  const connectBridge = useCallback((config: {url: string; token: string}) => {
+    if (!appActive.current || manualDisconnect.current) return;
+    closeSocket();
     setBridgeState('connecting');
-    const ws = new (WebSocket as any)(url, undefined, {
-      headers: {Authorization: `Bearer ${identity.device_secret}`},
-    });
-    socket.current = ws;
-    ws.onopen = () => { setBridgeState('online'); void syncBackup(); };
-    ws.onerror = () => setBridgeState('offline');
-    ws.onclose = () => {
-      setBridgeState('offline');
-      reconnectTimer.current = setTimeout(() => connectBridge(base, identity), 5000);
+    const schedule = () => {
+      if (!appActive.current || manualDisconnect.current || reconnectTimer.current) return;
+      const delay = reconnectDelay.current;
+      reconnectDelay.current = Math.min(30000, delay * 2);
+      reconnectTimer.current = setTimeout(() => { reconnectTimer.current = null; connectRef.current(config); }, delay);
     };
-    ws.onmessage = async (event: any) => {
+    (async () => {
+      await call('setAgentEnabled', true);
+      const p = await call<Project>('getProjectState');
+      if (!appActive.current || manualDisconnect.current) return;
+      const ws = new (WebSocket as any)(bridgeSocketUrl(config.url, p.id), undefined, {
+        headers: {Authorization: `Bearer ${config.token}`},
+      });
+      socket.current = ws;
+      ws.onopen = () => {
+        if (socket.current !== ws) return;
+        reconnectDelay.current = 5000; lastPong.current = Date.now(); setBridgeState('online');
+        heartbeatTimer.current = setInterval(() => {
+          if (socket.current !== ws || ws.readyState !== 1) return;
+          if (Date.now() - lastPong.current > 65000) { ws.close(); return; }
+          ws.send(JSON.stringify({type: 'ping'}));
+        }, 25000);
+      };
+      ws.onerror = () => { if (socket.current === ws) { setBridgeState('offline'); try { ws.close(); } catch {} schedule(); } };
+      ws.onclose = () => {
+        if (socket.current !== ws) return;
+        if (heartbeatTimer.current) clearInterval(heartbeatTimer.current);
+        socket.current = null; setBridgeState('offline'); schedule();
+      };
+      ws.onmessage = async (event: any) => {
+        try {
+          const msg = JSON.parse(String(event.data));
+          if (msg.type === 'pong') { lastPong.current = Date.now(); return; }
+          if (!msg.correlation_id || !['op', 'request'].includes(msg.type)) return;
+          let result: any;
+          try { result = await executeBridgeMessage(msg, call); }
+          catch (e: any) { result = {error: e.code || 'ENGINE_ERROR', message: e.message}; }
+          if (ws.readyState === 1) ws.send(JSON.stringify({type: msg.type === 'op' ? 'op_result' : 'request_result', correlation_id: msg.correlation_id, result}));
+          if (mutatesProject(msg) && !result?.error) { await refresh(); await renderPreview(playheadRef.current); }
+        } catch (e: any) { setStatus(e.message); }
+      };
+    })().catch((e: any) => { setBridgeState('offline'); setStatus(e.message); schedule(); });
+  }, [closeSocket, refresh, renderPreview]);
+  connectRef.current = connectBridge;
+
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
       try {
-        const msg = JSON.parse(String(event.data));
-        if (msg.type === 'sync_ack' && msg.status !== 200) { setStatus('Cloud yedekleme hatası: ' + msg.status); return; }
-        if (msg.type !== 'op' || !msg.correlation_id) return;
-        let result: any;
-        try { result = await call('applyOps', JSON.stringify({...msg.payload, source: 'ajan'})); }
-        catch (e: any) { result = {error: e.code || 'ENGINE_ERROR', message: e.message}; }
-        ws.send(JSON.stringify({type: 'op_result', correlation_id: msg.correlation_id, result}));
-        await refresh(); await renderPreview(playhead); await syncBackup();
-      } catch (e: any) { setStatus(e.message); }
-    };
-  }, [playhead, refresh, renderPreview, syncBackup]);
+        const config = await call<{url: string; token: string}>('getBridgeConfig');
+        if (!mounted || !config?.url || !config?.token) return;
+        const saved = {url: normalizeBridgeUrl(config.url), token: validateBridgeToken(config.token)};
+        bridgeConfig.current = saved; setBridgeUrl(saved.url); setBridgeToken(saved.token); connectBridge(saved);
+      } catch (e: any) { if (mounted) setStatus('Köprü ayarı okunamadı: ' + e.message); }
+    })();
+    const sub = AppState.addEventListener('change', state => {
+      appActive.current = state === 'active';
+      if (appActive.current) {
+        if (bridgeConfig.current && !manualDisconnect.current) connectBridge(bridgeConfig.current);
+      } else { closeSocket(); setBridgeState('offline'); }
+    });
+    return () => { mounted = false; sub?.remove?.(); closeSocket(); };
+  }, [closeSocket, connectBridge]);
 
-  useEffect(() => () => {
-    if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-    if (socket.current) { socket.current.onclose = null; socket.current.close(); }
-  }, []);
+  const saveAndConnect = async () => {
+    const config = {url: normalizeBridgeUrl(bridgeUrl), token: validateBridgeToken(bridgeToken)};
+    await call('saveBridgeConfig', config.url, config.token);
+    bridgeConfig.current = config; manualDisconnect.current = false; reconnectDelay.current = 5000;
+    setBridgeUrl(config.url); setBridgeToken(config.token); connectBridge(config);
+    setStatus('Ayarlar kaydedildi; bağlantı kuruluyor.');
+  };
 
-  const startPairing = async () => {
-    if (!/^https?:\/\//i.test(bridgeUrl.trim())) throw new Error('Geçerli bir Cloudflare Worker HTTPS adresi girin.');
-    const base = bridgeUrl.trim().replace(/\/$/, '');
-    const identity = await call<any>('getBridgeIdentity');
-    bridgeIdentity.current = identity;
-    const response = await fetch(`${base}/pair`, {method: 'POST', headers: {
-      'Content-Type': 'application/json', Authorization: `Bearer ${identity.device_secret}`,
-    }, body: JSON.stringify({project_id: identity.project_id})});
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Eşleştirme başarısız');
-    setPair(data); connectBridge(base, identity);
+  const disconnectBridge = async () => {
+    manualDisconnect.current = true; closeSocket(); setBridgeState('offline');
+    await call('takeover'); await refresh(); setStatus('İnsan devraldı; bağlantı kesildi.');
+  };
+
+  const clearBridge = async () => {
+    manualDisconnect.current = true; closeSocket(); setBridgeState('offline');
+    await call('clearBridgeConfig'); bridgeConfig.current = null; setBridgeUrl(''); setBridgeToken('');
+    setStatus('Telefon köprü ayarları silindi.');
+  };
+
+  const manualBackup = async () => {
+    const config = bridgeConfig.current;
+    if (!config) throw new Error('Önce Worker adresi ve ortak token kaydedilmeli.');
+    const [p, log] = await Promise.all([call<Project>('getProjectState'), call<OpLogItem[]>('getOpLog', 25)]);
+    const response = await fetch(`${config.url}/backup`, {method: 'POST', headers: bridgeHeaders(config.token),
+      body: JSON.stringify({project_id: p.id, project_json: JSON.stringify(p), version: p.version, op_log: log})});
+    const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Yedek gönderilemedi');
+    setStatus('Manuel yedek kaydedildi: v' + data.version);
   };
 
   const run = async (fn: () => Promise<any>, okMsg?: string) => {
     setBusy(true);
     try {
       const r = await fn();
-      const p = await refresh();
+      await refresh();
       await renderPreview(playhead);
-      if (p) await syncBackup();
       if (okMsg) setStatus(okMsg);
       return r;
     } catch (e: any) {
       setStatus(e.message);
-      if (e.code === 'APPROVAL_REQUIRED' || e.message.startsWith('APPROVAL_REQUIRED')) {
-        try { const c = await call<Cap>('getCapabilities'); setApproval({summary_tr:c.approval_summary || 'AI op paketi'}); } catch {}
-      }
       return null;
     } finally { setBusy(false); }
   };
@@ -210,33 +261,10 @@ export default function App() {
           <Text style={S.sub}>v{project?.version ?? '-'} · {cap?.shader_dialect} · {cap?.ms_per_frame_160x90 ?? '?'} ms/kare</Text>
         </View>
         <View style={S.row}>
-          {cap?.agent_enabled && <View style={S.badge}><Text style={S.badgeTxt}>AI düzenliyor</Text></View>}
-          <TouchableOpacity style={S.btnSmall} onPress={() => run(async () => {
-            await call('takeover');
-            if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-            if (socket.current) { socket.current.onclose = null; socket.current.close(); socket.current = null; }
-            setBridgeState('offline'); setPair(null);
-            if (bridgeIdentity.current && bridgeUrl) {
-              await fetch(`${bridgeUrl.replace(/\/$/, '')}/revoke`, {method: 'POST', headers: {
-                'Content-Type': 'application/json', Authorization: `Bearer ${bridgeIdentity.current.device_secret}`,
-              }, body: JSON.stringify({project_id: bridgeIdentity.current.project_id})}).catch(() => undefined);
-            }
-            await refresh(); setStatus('İnsan devraldı');
-          })}><Text style={S.btnTxt}>Devral</Text></TouchableOpacity>
+          {bridgeState === 'online' && cap?.agent_enabled && <View style={S.badge}><Text style={S.badgeTxt}>AI bağlı</Text></View>}
+          <TouchableOpacity style={S.btnSmall} onPress={() => run(disconnectBridge)}><Text style={S.btnTxt}>Devral</Text></TouchableOpacity>
         </View>
       </View>
-
-      {approval && <View style={S.approval}>
-        <Text style={S.approvalTxt}>Yıkıcı işlem onayı bekleniyor: {approval?.summary_tr || 'AI op paketi'}</Text>
-        <View style={S.row}>
-          <TouchableOpacity style={S.btnOk} onPress={() => run(async () => {
-            await call('approvePending', true); setApproval(null);
-          }, 'Onaylandı')}><Text style={S.btnTxt}>İzin ver</Text></TouchableOpacity>
-          <TouchableOpacity style={S.btnDanger} onPress={() => run(async () => {
-            await call('approvePending', false); setApproval(null);
-          }, 'Reddedildi')}><Text style={S.btnTxt}>Reddet</Text></TouchableOpacity>
-        </View>
-      </View>}
 
       {/* Önizleme */}
       <View style={[S.previewBox, {height: compact ? 130 : Math.min(230, Math.round(height * 0.28))}]}>
@@ -278,7 +306,7 @@ export default function App() {
           <TouchableOpacity key={t} style={[S.tab, tab === t && S.tabActive]}
             onPress={() => setTab(t)}>
             <Text style={[S.tabTxt, tab === t && S.tabTxtActive]}>{
-              {timeline: 'Zaman', effects: 'Efekt/Maske', ai: 'AI / Log', export: 'Export'}[t]}</Text>
+              {timeline: 'Zaman', effects: 'Efekt/Maske', ai: 'AI / Köprü', export: 'Export'}[t]}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -397,16 +425,22 @@ export default function App() {
 
         {tab === 'ai' && <>
           <View style={S.card}>
-            <Text style={S.cardTitle}>AI Ajan Eşleştirme</Text>
-            <Text style={S.dimTxt}>Cloudflare Worker adresi (https://…)</Text>
+            <Text style={S.cardTitle}>AI / Cloudflare Köprüsü</Text>
+            <Text style={S.dimTxt}>Worker URL</Text>
             <TextInput style={S.input} value={bridgeUrl} onChangeText={setBridgeUrl}
               autoCapitalize="none" autoCorrect={false} placeholder="https://clipmcp-bridge.…workers.dev" placeholderTextColor={C.dim} />
-            <Text style={S.pairCode}>{pair?.code ?? '------'}</Text>
-            <Text style={S.dimTxt}>Bu kodu Arena ajanına ver. Durum: {bridgeState} · Proje: {project?.id}</Text>
-            <TouchableOpacity style={S.btn} onPress={() => run(startPairing, 'Eşleştirme kodu üretildi')}><Text style={S.btnTxt}>6 Haneli Kod Üret</Text></TouchableOpacity>
-            <TouchableOpacity style={S.btnSmall} onPress={() => run(async () => {
-              await call('setAgentEnabled', true);
-            }, 'Ajan yazmaya açıldı')}><Text style={S.btnTxt}>Ajanı Etkinleştir</Text></TouchableOpacity>
+            <Text style={S.dimTxt}>Ortak token · CLIPMCP_BRIDGE_TOKEN</Text>
+            <TextInput style={S.input} value={bridgeToken} onChangeText={setBridgeToken}
+              autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Kendi seçtiğin token" placeholderTextColor={C.dim} />
+            <Text style={S.dimTxt}>Durum: {{offline: 'Çevrimdışı', connecting: 'Bağlanıyor', online: 'Çevrimiçi'}[bridgeState]} · Proje: {project?.id}</Text>
+            <Text style={S.dimTxt}>Aynı tokenı Cloudflare secret alanına ve Arena’ya güvenli biçimde ver; burada paylaşma. Uygulama ön plandayken bağlanır.</Text>
+            <View style={S.rowWrap}>
+              <TouchableOpacity style={S.btn} onPress={() => run(saveAndConnect)}><Text style={S.btnTxt}>Kaydet ve Bağlan</Text></TouchableOpacity>
+              <TouchableOpacity style={S.btnSmall} onPress={() => run(disconnectBridge)}><Text style={S.btnTxt}>Bağlantıyı Kes</Text></TouchableOpacity>
+              <TouchableOpacity style={S.btnSmall} onPress={() => run(clearBridge)}><Text style={S.btnTxt}>Ayarları Sil</Text></TouchableOpacity>
+            </View>
+            <TouchableOpacity style={S.btnSmall} onPress={() => run(manualBackup)}><Text style={S.btnTxt}>Şimdi Yedekle (manuel)</Text></TouchableOpacity>
+            <Text style={S.dimTxt}>Otomatik yedek yok; medya yalnızca istendiğinde geçici aktarılır.</Text>
           </View>
           <View style={S.card}>
             <Text style={S.cardTitle}>Doğrulama</Text>
@@ -471,7 +505,6 @@ const S = StyleSheet.create({
   timeTxt: {color: C.text, fontSize: 11, fontVariant: ['tabular-nums']},
   btn: {backgroundColor: C.accent, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 7},
   btnSmall: {backgroundColor: C.panel2, paddingHorizontal: 9, paddingVertical: 7, borderRadius: 7, borderWidth: 1, borderColor: C.line},
-  btnOk: {backgroundColor: '#1c6b4e', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6},
   btnDanger: {backgroundColor: '#7a2534', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 7},
   btnTxt: {color: C.text, fontSize: 12, fontWeight: '600'},
   ruler: {height: 30, backgroundColor: C.panel, borderRadius: 6, marginTop: 8,
@@ -500,12 +533,9 @@ const S = StyleSheet.create({
   chipTxt: {color: C.text, fontSize: 11},
   input: {backgroundColor: C.panel2, color: C.text, borderRadius: 6, padding: 8, marginBottom: 6, borderWidth: 1, borderColor: C.line},
   effName: {color: C.accent, fontSize: 13, fontWeight: '700'},
-  pairCode: {color: C.accent2, fontSize: 32, fontWeight: '800', letterSpacing: 6, marginVertical: 6},
   logTxt: {color: C.dim, fontSize: 11, lineHeight: 17},
   okTxt: {color: C.ok, fontSize: 11, marginTop: 6},
   status: {color: C.dim, fontSize: 11, marginTop: 6, marginBottom: 10},
-  approval: {backgroundColor: '#4a2a16', padding: 10, borderRadius: 8, marginBottom: 8, borderWidth: 1, borderColor: C.accent2},
-  approvalTxt: {color: C.accent2, fontSize: 12, fontWeight: '600', marginBottom: 6},
   progressBg: {height: 8, backgroundColor: C.panel2, borderRadius: 4, marginTop: 8, overflow: 'hidden'},
   progressFill: {height: 8, backgroundColor: C.accent},
 });
