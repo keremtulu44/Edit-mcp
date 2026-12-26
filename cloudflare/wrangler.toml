@@ -19,3 +19,4 @@ new_sqlite_classes = ["SessionHub"]
 [vars]
 MAX_OP_PAYLOAD_BYTES = "524288"
 RELAY_TIMEOUT_MS = "25000"
+# CLIPMCP_BRIDGE_TOKEN yalnızca Dashboard Secret veya yerel .dev.vars içinde tanımlanır.

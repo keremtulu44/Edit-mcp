@@ -33,17 +33,18 @@ Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0
 
 ## Cloudflare
 
-1. `npm --prefix cloudflare run build` — gerçek deploy olmadan Worker, Durable Object ve statik katalog derlenir.
-2. `npx --prefix cloudflare wrangler login` ya da ortamda `CLOUDFLARE_API_TOKEN` ve `CLOUDFLARE_ACCOUNT_ID` tanımlayın; ardından `npm --prefix cloudflare run deploy`. Token Worker Scripts: Edit, Durable Objects/Workers KV: Edit (hesap izinleri), ve gerekirse Account Settings: Read içermelidir. İzinler hesabınızın planına göre değişebilir. `workers_dev = true` ile Wrangler hesabınıza özgü `https://clipmcp-bridge.<hesap>.workers.dev` adresini üretir. Hesap alt alanı bilinmeden gerçek URL tahmin edilmemelidir.
-3. Alternatif: GitHub repo → Settings → Secrets and variables → Actions içinde `CLOUDFLARE_API_TOKEN` ve `CLOUDFLARE_ACCOUNT_ID` ekleyin; ardından **Deploy ClipMcp to Cloudflare** workflow’unu çalıştırın. Bu sandbox’ta Cloudflare kimlik doğrulaması yoktu; gerçek deploy denendi ve token eksikliğiyle reddedildi. Yerel önizleme, canlı Cloudflare adresi değildir.
-4. Mobil uygulamada **AI / Köprü** sekmesinde gerçek HTTPS Worker adresini girin, **Eşleştir**’e basın ve ajan tarafında tek kullanımlık altı haneli kodu `/exchange` ile değiştirin. Agent token’ını `Authorization: Bearer …` ile gönderin. **Devral** cihazı ve token’ı iptal eder. Video baytları cloud’a gönderilmez; sadece opsiyonel proje JSON ve op hash zinciri yedeklenir.
+- [Cloudflare Dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages) üzerinden Worker oluşturun. Ayrıntılı alan adları, değerler ve panel adımları: [DASHBOARD.md](cloudflare/DASHBOARD.md).
+- `npm --prefix cloudflare run build` — canlı deploy olmadan tek dosyalık `cloudflare/dashboard-worker.js` üretir; Dashboard editörüne yapıştırılabilir. `SESSION_HUB` binding’i `SessionHub` sınıfına, `CLIPMCP_BRIDGE_TOKEN` secret’ı kullanıcının seçtiği ortak tokena işaret eder. Tokenı Git’e veya sohbete yazmayın.
+- Telefon **AI / Köprü** sekmesinde Worker URL ve aynı ortak tokenı kaydeder; açılışta otomatik bağlanır. 6 haneli kod, cihaz sırrı ve saatlik değiştirilen token yoktur. Arena ajanı `Authorization: Bearer …` ile aynı tokenı kullanır. GitHub deploy yöntemi değildir.
+- AI proje/kare/medya verisini talep üzerine alır; yıkıcı op’lar için telefon onayı yoktur. Medya telefonda kalır; önizleme varsayılan, ham dosya yalnızca açıkça istenirse geçici aktarılır. Dışarıdan gelen görsel/video proje alanına kaydedilir. Başlangıç sınırı 100 MB, parça 64 KiB. R2 yoktur.
+- Yedekleme yalnızca manuel/isteğe bağlıdır: telefon **Şimdi Yedekle (manuel)** veya MCP `backup_project`. Yalnızca proje JSON ve op log saklanır; medya saklanmaz.
 
-Uç noktalar: `GET /health`, `GET /effects?q=Fade`, `GET /facets`, `GET /catalog`, `POST /mcp`, `POST /pair`, `POST /exchange`, `POST /relay`, `GET /status?project_id=...`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws?project_id=...` (WebSocket, cihaz sırrı ile). MCP araçları: `search_effects`, `get_effect`, `list_facets`, `relay_ops`. Katalog 200 manifest ve 501 SkSL kaynak dosyası içerir; API 200 manifest sunar. Altı AGSL shader Android’e gömülüdür.
+Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET /capabilities`, `POST /frames`, `GET /media`, `POST /media/upload`, `POST /media/upload/chunk`, `POST /media/upload/finish`, `POST /relay`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws?project_id=...`, `POST /mcp`. MCP araçları proje, kare, medya, export, yedek ve op işlemlerini kapsar; katalog 200 manifest ve 501 SkSL kaynak dosyası içerir. Altı AGSL shader Android’e gömülüdür.
 
 ## Değişiklikler ve sınırlar
 
 - Uygulama/landing `ClipMcp`; Android ve iOS ikonları, modern koyu arayüz ve Cloudflare tanıtım sayfası eklendi.
-- React Native bridge’in gecikmeli native lookup, Promise/JSON ve WebSocket headers/reconnect davranışı düzeltildi. Eşleştirme, proje kapsamlı token, yedekleme, onay ve devralma akışları eklendi/düzeltildi.
+- React Native bridge’in gecikmeli native lookup, Promise/JSON ve WebSocket headers/reconnect davranışı düzeltildi. Ortak token, açılışta otomatik bağlantı, talep üzerine veri/medya aktarımı, manuel yedekleme ve devralma akışları desteklenir.
 - Kotlin motoru: UUID proje kimliği, op hash zinciri, render cache/transition/opacity ve export YUV tarama sırası, EOS/drain, kaynak temizliği, iptal ve süre sınırı düzeltildi. Media picker ve uygulama içi split akışı eklendi/düzeltildi.
 - İmza dosyası/parolası Git ve kaynak ZIP dışında tutulur; hardcoded parola kaldırıldı. Android debug signing config boş bırakıldı. APK’nın v2 imzası ve sertifika eşliği doğrulandı.
 - iOS native editör motoru yoktur; iOS şablonu ve ikonları sağlanır, iOS derlemesi/çalışması doğrulanmadı. Android cihazda gerçek kamera/medya, GPU shader ve MP4 export testi yapılmadı. Cloudflare gerçek hesabı bağlı olmadığı için canlı URL üretilemedi.

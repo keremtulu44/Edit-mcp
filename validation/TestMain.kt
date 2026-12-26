@@ -82,6 +82,42 @@ fun main() {
     check(ids.toSet().size == 4 && ids.contains("clip_b"))
     check(Invariants.validate(split.state()).isEmpty())
     println("SPLIT=OK (${clips.length()} clips, unique IDs)")
-    splitDir.deleteRecursively()
-    dir.deleteRecursively()
+    val destructive = split.applyOps(JSONObject().put("base_version", split.version()).put("source", "ajan").put("ops", JSONArray().put(
+        JSONObject().put("type", "delete").put("track_id", "track_v1").put("clip_id", "clip_a"))))
+    check(destructive.getInt("applied") == 1)
+    println("AGENT_DELETE=OK")
+    val patch = split.state().put("name", "AI patch")
+    val patched = split.applyOps(JSONObject().put("base_version", split.version()).put("source", "ajan").put("ops", JSONArray().put(
+        JSONObject().put("type", "apply_project_patch").put("project", patch))))
+    check(patched.getJSONObject("project").getString("name") == "AI patch")
+    println("AGENT_PATCH=OK")
+
+    val mediaDir = java.nio.file.Files.createTempDirectory("clipmcp-media").toFile()
+    val media = MediaTransfers(mediaDir)
+    val data = "abcdefg".toByteArray()
+    val sha = java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+    val upload = media.startUpload("../../photo.png", "image/png", data.size.toLong(), sha, true)
+    val transfer = upload.getString("transfer_id")
+    check(upload.getString("name") == "photo.png")
+    val b64 = java.util.Base64.getEncoder()
+    media.writeChunk(transfer, 0, b64.encodeToString(data.copyOfRange(0, 3)))
+    media.writeChunk(transfer, 0, b64.encodeToString(data.copyOfRange(0, 3)))
+    media.writeChunk(transfer, 3, b64.encodeToString(data.copyOfRange(3, data.size)))
+    val finished = media.finishUpload(transfer)
+    check(finished.file.exists() && finished.file.readBytes().contentEquals(data) && finished.sha256 == sha && finished.addToTimeline)
+    val download = media.startDownload("asset_test", "photo.png", "image/png") { finished.file.inputStream() }
+    val downId = download.getString("transfer_id")
+    check(download.getString("sha256") == sha)
+    val first = media.readChunk(downId, 0, 3); val second = media.readChunk(downId, 3, 4)
+    check(first.getString("data_base64") == b64.encodeToString(data.copyOfRange(0, 3)))
+    check(second.getBoolean("done") && second.getString("data_base64") == b64.encodeToString(data.copyOfRange(3, data.size)))
+    check(media.cancel(downId).getBoolean("cancelled"))
+    val bad = media.startUpload("bad.png", "image/png", 3, "0".repeat(64), false).getString("transfer_id")
+    media.writeChunk(bad, 0, b64.encodeToString("abc".toByteArray()))
+    try { media.finishUpload(bad); error("HASH_MISMATCH_NOT_DETECTED") } catch (e: OpException) { check(e.code == "HASH_MISMATCH") }
+    val gap = media.startUpload("gap.png", "image/png", 4, null, false).getString("transfer_id")
+    try { media.writeChunk(gap, 2, b64.encodeToString("ab".toByteArray())); error("OFFSET_NOT_DETECTED") } catch (e: OpException) { check(e.code == "TRANSFER_OFFSET") }
+    media.cancel(gap)
+    println("MEDIA_TRANSFER=OK (upload, retry, hash, download, cancel)")
+    mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }

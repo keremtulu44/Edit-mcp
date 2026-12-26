@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const here=path.dirname(fileURLToPath(import.meta.url));
+const root=path.resolve(here,'..');
+const source=path.join(root,'build','worker.js');
+const target=path.join(root,'dashboard-worker.js');
+const bundle=fs.readFileSync(source,'utf8').replace(/\n?\/\/# sourceMappingURL=.*$/m,'').replace(/\s+$/,'')+'\n';
+fs.writeFileSync(target,bundle);
+console.log(`Cloudflare Dashboard bundle: ${path.relative(process.cwd(),target)} (${Buffer.byteLength(bundle)} bytes)`);
