@@ -1,0 +1,70 @@
+name: Bridge smoke test
+on:
+  workflow_dispatch:
+    inputs:
+      bridge_url:
+        description: 'Worker URL (ör. https://edit.keremmmtulu44.workers.dev)'
+        required: true
+        default: 'https://edit.keremmmtulu44.workers.dev'
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    env:
+      BRIDGE_URL: ${{ github.event.inputs.bridge_url }}
+      TOKEN: ${{ secrets.CLIPMCP_BRIDGE_TOKEN }}
+    steps:
+      - name: /health (token'sız — kod, secret ve binding kontrolü)
+        run: |
+          H=$(curl -s --max-time 30 "$BRIDGE_URL/health")
+          echo "$H"
+          echo "$H" | jq -e '.service=="clipmcp-bridge" and .status=="ok" and .token_configured==true and .durable_object_configured==true' \
+            || { echo 'FAIL: worker kodu eski (Hello World) veya CLIPMCP_BRIDGE_TOKEN secret / SESSION_HUB binding eksik'; exit 1; }
+
+      - name: /status — doğru token kabul edilmeli (200)
+        run: |
+          C=$(curl -s -o /tmp/st.json -w '%{http_code}' --max-time 30 -H "Authorization: Bearer $TOKEN" "$BRIDGE_URL/status")
+          echo "HTTP $C"; cat /tmp/st.json; echo
+          [ "$C" = "200" ] || { echo 'FAIL: token reddedildi (secret ile aynı değer girildi mi?)'; exit 1; }
+
+      - name: /status — yanlış token reddedilmeli (401)
+        run: |
+          C=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 -H "Authorization: Bearer yanlis-token" "$BRIDGE_URL/status")
+          echo "HTTP $C"
+          [ "$C" = "401" ] || { echo 'FAIL: yanlış token reddedilmedi'; exit 1; }
+
+      - name: /mcp — initialize ve tools/list
+        run: |
+          INIT=$(curl -s --max-time 30 -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' "$BRIDGE_URL/mcp")
+          echo "$INIT" | head -c 300; echo
+          echo "$INIT" | jq -e '.result.serverInfo.name=="ClipMcp"' || { echo 'FAIL: initialize beklenmedik'; exit 1; }
+          TOOLS=$(curl -s --max-time 30 -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' "$BRIDGE_URL/mcp")
+          N=$(echo "$TOOLS" | jq '.result.tools | length')
+          echo "tool sayısı: $N"
+          [ "$N" -ge 15 ] || { echo 'FAIL: tools/list beklenmedik'; exit 1; }
+
+      - name: /relay get_project — telefon kapsamı (200=online, 503=telefon kapalı beklenir)
+        run: |
+          C=$(curl -s -o /tmp/rl.json -w '%{http_code}' --max-time 40 -H "Authorization: Bearer $TOKEN" \
+            -H 'content-type: application/json' -d '{"action":"get_project"}' "$BRIDGE_URL/relay")
+          echo "HTTP $C"; head -c 300 /tmp/rl.json; echo
+          case "$C" in
+            200) echo 'PASS: telefon cevap verdi (online)';;
+            503) echo 'PASS: telefon bağlı değil (PHONE_DISCONNECTED) — zincir çalışıyor';;
+            *) echo 'FAIL: beklenmedik durum'; exit 1;;
+          esac
+
+      - name: /effects — katalog (200, 200 efekt)
+        run: |
+          C=$(curl -s -o /tmp/ef.json -w '%{http_code}' --max-time 30 "$BRIDGE_URL/effects")
+          echo "HTTP $C"
+          echo "$C" | grep -q 200 || { echo 'FAIL: katalog cevap vermedi'; exit 1; }
+          jq -e '.total >= 100' /tmp/ef.json || { echo 'FAIL: katalog eksik'; exit 1; }
+
+      - name: Özet
+        if: always()
+        run: echo "Smoke test tamamlandı. BRIDGE_URL=$BRIDGE_URL"
