@@ -8,7 +8,7 @@ Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable 
 - `npm ci && npm run setup` — kök, mobil ve Cloudflare kilit dosyalarını kurar.
 - `npm --prefix app run typecheck && npm test` — TypeScript, mobil Jest ve Cloudflare Worker testleri.
 - `npm run test:kotlin` — JVM üzerinde model, op, undo/redo, hash zinciri ve split testleri. JDK, Gradle 8.10.2 ve `org.json:json:20240303` JAR gerekir; `JAVA_HOME`, `GRADLE_HOME`, `JSON_JAR` ortam değişkenleriyle yol verilebilir.
-- `npm run build` — Metro/Hermes çıktısı ve Cloudflare Wrangler dry-run. `app/build/` ve `cloudflare/build/` Git dışıdır.
+- `npm run build` — Metro/Hermes çıktısı ve Cloudflare Wrangler dry-run. `app/build/` ve `cloudflare/build/` Git dışıdır. Yalnızca Cloudflare Worker hattı için `npm run build:worker`; Git bağlantılı deploy için `npm run deploy:worker`.
 - `npm run dev` — Worker önizlemesi: `http://localhost:8787`; sunucu `0.0.0.0` üzerinde dinler. Arena canlı önizlemesi bu portu proxy eder. Android cihazda kendi cihazının localhost’una bağlanmayın; gerçek HTTPS Worker adresini girin.
 - `npm run archive` — son commit’ten temiz kaynak ZIP üretir: `artifacts/ClipMcp-kaynak.zip`. İmza, şifre, APK, bağımlılıklar, web derleme çıktıları ve örnek doğrulama çıktıları hariçtir. Uygulama ikonu ve Android/iOS kaynak ikonları dahil edilir; `cloudflare/public/catalog/` ise derlemede yeniden üretilir.
 

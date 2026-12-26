@@ -8,9 +8,11 @@
     "test": "npm --prefix app test -- --runInBand && npm --prefix cloudflare test",
     "test:kotlin": "python3 scripts/test-kotlin.py",
     "build": "npm --prefix app run build && npm --prefix cloudflare run build",
+    "build:worker": "npm --prefix cloudflare run build",
     "dev": "npm --prefix cloudflare run dev",
     "apk": "python3 scripts/build-sandbox.py",
-    "archive": "node scripts/source-archive.mjs"
+    "archive": "node scripts/source-archive.mjs",
+    "deploy:worker": "npm --prefix cloudflare run deploy"
   },
   "engines": {
     "node": ">=18"
