@@ -1,0 +1,59 @@
+name: WS watch (telefon izleyici)
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      sure_dk:
+        description: 'Izleme sureci (dakika)'
+        required: false
+        default: '20'
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BRIDGE_URL: https://edit.keremmmtulu44.workers.dev
+      TOKEN: ${{ secrets.CLIPMCP_BRIDGE_TOKEN }}
+      SURE: ${{ github.event.inputs.sure_dk || '20' }}
+    steps:
+      - name: Telefonun baglantisini izle
+        run: |
+          cat > /tmp/watch.cjs <<'EOF'
+          const token = process.env.TOKEN, base = process.env.BRIDGE_URL;
+          const SURE = Number(process.env.SURE) * 60 * 1000;
+          const get = async () => (await fetch(base + '/status', {headers: {Authorization: 'Bearer ' + token}})).json();
+          const log = (m) => console.log('[watch] ' + m);
+          (async () => {
+            const s = await get();
+            log('baslangic: ' + JSON.stringify(s));
+            const baslangic = s.project_id;
+            const start = Date.now();
+            let last = JSON.stringify(s);
+            const iv = setInterval(async () => {
+              try {
+                const s = await get();
+                const cur = JSON.stringify(s);
+                if (cur !== last) { log(Math.round((Date.now()-start)/1000) + 'sn: ' + cur); last = cur; }
+                if (s.project_id && s.project_id !== baslangic) {
+                  log('TELEFON BAGLANDI: project_id=' + s.project_id + ' online=' + s.online);
+                  clearInterval(iv); process.exit(0);
+                }
+              } catch (e) { log('hata: ' + e.message); }
+              if (Date.now() - start > SURE) {
+                log('sure doldu — izleme boyunca telefon baglanmadi (project_id hala ' + baslangic + ')');
+                clearInterval(iv); process.exit(0);
+              }
+            }, 4000);
+          })();
+          EOF
+          node /tmp/watch.cjs 2>&1 | tee /tmp/watch.txt
+      - name: Sonuc
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "WS watch (${{ github.run_id }})" --body-file /tmp/watch.txt 2>&1
