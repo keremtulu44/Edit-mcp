@@ -2,6 +2,28 @@
 
 Cloudflare yalnızca köprüdür. AI, normal Arena ajanıdır; Workers AI, R2, D1 veya GitHub gerekmez. Tek telefon ve tek aktif proje desteklenir. Telefon yalnızca uygulama ön plandayken bağlanır; kapalı veya arka plandaki telefon isteklere cevap veremez.
 
+## 0. Git bağlantılı deploy (Workers Builds) — derleme komutu
+
+Repo Cloudflare **Workers Builds**'e bağlandıysa (Git push ile otomatik deploy), Worker için **yalnızca `cloudflare/` alt dizini yeterlidir; mobil derleme (Metro/Hermes) bu hatta girmez ve girmez**. Kök `npm run build` önce `app/` mobil derlemesini çalıştırır ve build ortamında `react-native: not found` ile düşer — bu komut burada kullanılmaz.
+
+Worker → **Settings** → **Build** (Build configuration) alanlarına şunlardan birini girin:
+
+**Seçenek A (önerilen, kod değişikliği gerektirmez):**
+
+- **Root directory:** `cloudflare`
+- **Build command:** `npm run build` (cloudflare klasöründeki build: prepare + wrangler dry-run + dashboard bundle)
+- **Deploy command:** `npx wrangler deploy` (varsayılan; root directory sayesinde doğru wrangler.toml'u bulur)
+
+**Seçenek B (kök dizin kalır):**
+
+- **Root directory:** (boş / repo kökü)
+- **Build command:** `npm --prefix cloudflare ci && npm run build:worker`
+- **Deploy command:** `npm run deploy:worker`
+
+Cloudflare'ın bağımlılık kurulum adımı kök `package.json`'ı kurar; wrangler `cloudflare/` paketinde olduğu için kurulumu build komutu içinde açıkça yapmak gerekir. `build:worker` = `npm --prefix cloudflare run build` (prepare + wrangler dry-run + dashboard bundle), `deploy:worker` = `npm --prefix cloudflare run deploy` (prepare + wrangler deploy).
+
+Deploy sonrası secret ve binding'ler Bölüm 2 ile aynıdır: `CLIPMCP_BRIDGE_TOKEN` secret'ını ve (ilkinde) `SESSION_HUB` Durable Object binding'ini Worker → Settings ekranından doğrulayın; wrangler.toml migration'ı (v1, SQLite) namespace'i otomatik oluşturur. Secret'ı Dashboard'a eklemek anında geçerli olur.
+
 ## 1. Worker oluştur
 
 1. [Cloudflare Dashboard](https://dash.cloudflare.com/) → [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → **Create application** → **Create Worker**.
