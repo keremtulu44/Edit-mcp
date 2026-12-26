@@ -190,7 +190,17 @@ class OpExecutor(private val dir: File) {
                 if (at <= s || at >= s + d) throw OpException("BAD_REQUEST", "bölme noktası klip dışında")
                 val right = JSONObject(Canonical.stringOf(c))
                 c.remove("transition_out"); right.remove("transition_in")
-                right.put("id", c.optString("id") + "_b_" + java.util.UUID.randomUUID().toString().replace("-", "").take(8))
+                // Kimlik deterministik olmalı: operasyon günlüğü replay edildiğinde (telefon/DO)
+                // aynı durum ve aynı hash üretilmelidir. Rastgele UUID bunu bozar.
+                val usedIds = HashSet<String>()
+                for (t in 0 until p.getJSONArray("tracks").length()) {
+                    val cs = p.getJSONArray("tracks").getJSONObject(t).optJSONArray("clips") ?: continue
+                    for (j in 0 until cs.length()) usedIds.add(cs.getJSONObject(j).optString("id"))
+                }
+                val base = c.optString("id") + "_b"
+                var newId = base; var n = 2
+                while (!usedIds.add(newId)) newId = base + n++
+                right.put("id", newId)
                 right.put("timeline_start_ms", at)
                 right.put("duration_ms", s + d - at)
                 right.put("source_in_ms", c.optLong("source_in_ms", 0) + (at - s))

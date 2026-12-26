@@ -382,7 +382,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     @ReactMethod fun exportStatus(jobId: String, promise: Promise) = ok(promise) { exportStatus(jobId) }
 
     private fun exportStatus(jobId: String): JSONObject =
-        (jobs[jobId] ?: throw OpException("NOT_FOUND", "export işi yok: $jobId")).status()
+        (jobs[jobId] ?: throw OpException("NOT_FOUND", "export işi yok: $jobId")).status().put("job_id", jobId)
 
     @ReactMethod fun cancelExport(jobId: String, promise: Promise) = ok(promise) { cancelExport(jobId) }
 

@@ -116,7 +116,7 @@ export default function App() {
     const id = setInterval(async () => {
       try {
         const s = await call<any>('exportStatus', exportJob.job_id);
-        setExportJob(s);
+        setExportJob((prev: any) => ({...s, job_id: s.job_id ?? prev?.job_id}));
         if (s.state === 'done') setStatus('Export tamamlandı: ' + s.output_path);
       } catch (e: any) { setStatus(e.message); clearInterval(id); }
     }, 500);
