@@ -1,0 +1,57 @@
+name: WS probe (deploy edilmiş köprü)
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      bridge_url:
+        description: 'Worker URL'
+        required: false
+        default: 'https://edit.keremmmtulu44.workers.dev'
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    env:
+      BRIDGE_URL: ${{ github.event.inputs.bridge_url || 'https://edit.keremmmtulu44.workers.dev' }}
+      TOKEN: ${{ secrets.CLIPMCP_BRIDGE_TOKEN }}
+    steps:
+      - name: WebSocket el sıkışması + DO online durumu
+        run: |
+          npm install ws --no-save --silent
+          cat > /tmp/wsprobe.cjs <<'EOF'
+          const WebSocket = require('ws');
+          const base = process.env.BRIDGE_URL.replace(/^http/i, 'ws');
+          const url = base + '/ws?project_id=proj_wsprobe0001';
+          const token = process.env.TOKEN;
+
+          const status = async () => {
+            const r = await fetch(process.env.BRIDGE_URL + '/status', {headers: {Authorization: 'Bearer ' + token}});
+            return {code: r.status, body: await r.json()};
+          };
+
+          const ws = new WebSocket(url, {headers: {Authorization: 'Bearer ' + token}});
+          const timer = setTimeout(() => { console.log('dogru token: TIMEOUT'); process.exit(1); }, 25000);
+          ws.on('open', async () => {
+            console.log('dogru token: OPEN (101 Switching Protocols)');
+            await new Promise(r => setTimeout(r, 1000));
+            const s = await status();
+            console.log('status: http=' + s.code + ' online=' + s.body.online + ' project_id=' + s.body.project_id + ' pending=' + s.body.pending);
+            ws.close();
+            const bad = new WebSocket(url, {headers: {Authorization: 'Bearer yanlis-token'}});
+            bad.on('unexpected-response', (req, res) => {
+              console.log('yanlis token: HTTP ' + res.statusCode);
+              clearTimeout(timer);
+              process.exit(0);
+            });
+            bad.on('error', (e) => { console.log('yanlis token: ERROR ' + e.message); clearTimeout(timer); process.exit(0); });
+            bad.on('open', () => { console.log('yanlis token: OPEN (BEKILMEDIK)'); clearTimeout(timer); process.exit(1); });
+          });
+          ws.on('error', (e) => { console.log('dogru token: ERROR ' + e.message); process.exit(1); });
+          ws.on('unexpected-response', (req, res) => {
+            console.log('dogru token: HTTP ' + res.statusCode);
+            process.exit(1);
+          });
+          EOF
+          node /tmp/wsprobe.cjs
