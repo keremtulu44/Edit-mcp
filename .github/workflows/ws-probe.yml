@@ -37,6 +37,8 @@ jobs:
               return 'http=' + r.status + ' body=' + t.slice(0, 200);
             } catch (e) { return 'HATA ' + e.message; }
           };
+          // once baglanmissa last_project, telefonun proje idsini gosterir
+          out('ONCESI status: ' + await status());
           out('url=' + url);
           out('token_uzunluk=' + (token ? token.length : 0));
           const ws = new WebSocket(url, {headers: {Authorization: 'Bearer ' + token}});
