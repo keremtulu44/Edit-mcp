@@ -14,7 +14,7 @@ Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable 
 
 ## Android APK
 
-Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Yeni sürüm `2 / 2.0`. APK Git’e konmaz; GitHub Releases’a eklenebilir. Eski uygulamadan güncelleme için aynı release sertifikası kullanılmalıdır.
+Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Güncel sürüm **3 / 3.0**. APK Git’e konmaz; Google Drive’a yüklenir. **v3’ten itibaren imza sertifikası yenilendi** (eski `clipforge-release.keystore` sandbox’la birlikte kayboldu; yedek Drive’da özeldir). v2 veya v1 kurulu cihazlarda güncelleme önce kaldırma ister: sertifika farklı olduğu için Android eskisinin üzerine yüklemeyi reddeder.
 
 ### Standart Gradle kaynağı
 
@@ -25,9 +25,21 @@ Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Yeni sürüm `2 
 
 ### Bu sandbox’ta doğrulanan alternatif
 
-Sandbox’ta standart Gradle derlemesi Maven/Google plugin bağlantısı nedeniyle tamamlanamadı. `npm run apk` bu nedenle Google Drive’dan sağlanan **tarihsel** `google_drive/ClipForge.apk` dosyasını yalnızca değişmeyen React Native/Android runtime için kullanır. Kotlin motoru, React Native bridge ve Hermes kodu mevcut kaynaklardan yeniden derlenir; ikonlar ve katalog eklenir; paket yeniden oluşturulur, `zipalign` ile hizalanır, mevcut proje sertifikasıyla v2 imzalanır. `scripts/build-sandbox.py` `apksigner`, `aapt2` ve SHA-256 doğrulamasını otomatik yapar. Bu yöntem APK’nın Android cihazda açıldığını kanıtlamaz; fiziksel cihaz testi ayrıca gerekir. Alternatifi başka ortamda çalıştırmak için JDK17, Android build-tools/platform 34, Gradle 8.10.2 (Kotlin derleyicisi), `npm ci` ve yerel `google_drive/ClipForge.apk`/imza anahtarı gerekir. Kaynak ZIP bu iki yerel girdiyi içermez.
+Sandbox’ta standart Gradle derlemesi Maven/Google plugin bağlantısı nedeniyle tamamlanamadı. `npm run apk` bu nedenle Google Drive’dan sağlanan **tarihsel** `google_drive/ClipForge.apk` dosyasını yalnızca değişmeyen React Native/Android runtime için kullanır. Kotlin motoru, React Native bridge ve Hermes kodu mevcut kaynaklardan yeniden derlenir; ikonlar ve katalog eklenir; paket yeniden oluşturulur, `zipalign` ile hizalanır, imza anahtarıyla v2 imzalanır. `scripts/build-sandbox.py` `apksigner`, `aapt2` ve SHA-256 doğrulamasını otomatik yapar. Bu yöntem APK’nın Android cihazda açıldığını kanıtlamaz; fiziksel cihaz testi ayrıca gerekir.
 
-APK dosyası `artifacts/ClipMcp-v2.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v2.apk.sha256`. İmza sertifikası, tarihsel APK ile aynıdır. Eski APK ve yeni APK aynı paket adı taşıdığından güncelleme yapılabilir; farklı sertifika ile imzalarsanız Android güncellemeyi reddeder.
+Sandbox araç zinciri yalnızca erişilebilir kaynaklardan kurulur (GitHub AOSP mirror, npm, PyPI) ve `.tools/` altına yerleşir:
+
+- **Java 21 runtime:** PyPI `jdk4py` (JRE; `javac` JDK 8 `tools.jar`’ı npm `dataslope-tools-jar`’dan çalışır; bootclasspath/exdirs shim’leri `bin/javac` sarmalayıcısındadır).
+- **Kotlin 2.5.0 derleyicisi:** npm `kotlin-compiler` (JetBrains resmî paketi), `.tools/gradle-8.10.2/lib` altına açılır.
+- **dex:** d8 yoksa AOSP `dx` kaynağı (GitHub `zoutaov/dx-mavenized`, AOSP platform_dalvik dx’i) `javac` ile derlenir. Motor `-Xlambdas=class -jvm-target 1.8` ile derlenir; dex hattı AGP desugaring kullanmadığı için invokedynamic lambda’lar dexlenemez.
+- **android.jar:** API 34, GitHub `Sable/android-platforms` (api.github.com raw).
+- **zipalign:** `scripts/zipalign.py` (build-tools binary’si yoksa); data descriptor (bit3) girdileri korunur, merkezi dizin/EOCD yalnızca offset yamasıyla yeniden yazılır; `-c` doğrulama modu vardır ve gerçek build-tools zipalign çıktısıyla karşılaştırılarak test edilmiştir.
+- **apksigner + aapt2:** npm `@postar/apktool-node` (`apksigner.jar` fat jar; aapt2 ikilisi apktool.jar içinden çıkarılır).
+- **jar aracı:** `scripts/mkjar.py`; **org.json (test için):** JSON-java 20240303 kaynağı codeload’tan çekilip derlenir (`JSON_JAR`).
+
+Kaynak ZIP bu yerel girdileri içermez: `google_drive/ClipForge.apk` ve imza anahtarı yalnızca yereldir.
+
+APK dosyası `artifacts/ClipMcp-v3.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v3.apk.sha256`. v3, yeni üretilen `imza/clipforge-release.keystore` (alias `clipmcp`) ile imzalıdır; anahtar ve parolası Git dışı `imza/` klasöründe tutulur ve kullanıcı Drive’ında özel (bağlantısız) yedeklenir. v2’den güncelleme yapılacaksa eski uygulama önce kaldırılmalıdır.
 
 Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0fJn6ZbP5itV5ge_tGhf1OxLDY8EGWK/view), [temiz kaynak ZIP](https://drive.google.com/file/d/1t2oOFoC56gLV6sr1IxBbv2ZSmIjgkOkC/view), [doğrulama raporu](https://drive.google.com/file/d/1vfsZjnDIYPEdRlWH6q-Vr5GXn0bcsFFT/view), [GitHub sürüm notları](https://github.com/keremtulu44/Edit-mcp/releases/tag/v2.0.0). Drive bağlantıları klasör erişim izinlerini izler; GitHub release asset yüklemesi bu sandbox ağında engellendiği için dosyalar Drive’a da yüklendi.
 
