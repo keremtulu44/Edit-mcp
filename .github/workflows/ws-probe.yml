@@ -9,6 +9,7 @@ on:
         default: 'https://edit.keremmmtulu44.workers.dev'
 permissions:
   contents: read
+  issues: write
 
 jobs:
   probe:
@@ -59,10 +60,11 @@ jobs:
           EOF
           node probe.cjs 2>&1 | tee /tmp/probe.txt
           exit 0
-      - name: Sonuçları yükle
+      - name: Sonucu issue olarak yaz
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ws-probe-sonuc
-          path: /tmp/probe.txt
-          if-no-files-found: warn
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "WS probe sonucu (${{ github.run_id }})" \
+            --body-file /tmp/probe.txt --label ci 2>&1 || \
+          gh issue create --title "WS probe sonucu (${{ github.run_id }})" --body-file /tmp/probe.txt 2>&1
