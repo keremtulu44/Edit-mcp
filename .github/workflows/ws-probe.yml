@@ -17,41 +17,52 @@ jobs:
       BRIDGE_URL: ${{ github.event.inputs.bridge_url || 'https://edit.keremmmtulu44.workers.dev' }}
       TOKEN: ${{ secrets.CLIPMCP_BRIDGE_TOKEN }}
     steps:
+      - uses: actions/checkout@v4
       - name: WebSocket el sıkışması + DO online durumu
         run: |
-          npm install ws --no-save --silent
-          cat > /tmp/wsprobe.cjs <<'EOF'
+          mkdir -p /tmp/probe && cd /tmp/probe
+          npm init -y >/dev/null 2>&1
+          npm install ws --silent 2>&1 | tail -2
+          cat > probe.cjs <<'EOF'
           const WebSocket = require('ws');
           const base = process.env.BRIDGE_URL.replace(/^http/i, 'ws');
           const url = base + '/ws?project_id=proj_wsprobe0001';
           const token = process.env.TOKEN;
-
+          const out = (m) => console.log('[probe] ' + m);
           const status = async () => {
-            const r = await fetch(process.env.BRIDGE_URL + '/status', {headers: {Authorization: 'Bearer ' + token}});
-            return {code: r.status, body: await r.json()};
+            try {
+              const r = await fetch(process.env.BRIDGE_URL + '/status', {headers: {Authorization: 'Bearer ' + token}});
+              const t = await r.text();
+              return 'http=' + r.status + ' body=' + t.slice(0, 200);
+            } catch (e) { return 'HATA ' + e.message; }
           };
-
+          out('url=' + url);
+          out('token_uzunluk=' + (token ? token.length : 0));
           const ws = new WebSocket(url, {headers: {Authorization: 'Bearer ' + token}});
-          const timer = setTimeout(() => { console.log('dogru token: TIMEOUT'); process.exit(1); }, 25000);
+          const timer = setTimeout(() => { out('dogru token: TIMEOUT'); finish(2); }, 25000);
+          let done = false;
+          function finish(code) { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch {} process.exit(code); }
           ws.on('open', async () => {
-            console.log('dogru token: OPEN (101 Switching Protocols)');
-            await new Promise(r => setTimeout(r, 1000));
-            const s = await status();
-            console.log('status: http=' + s.code + ' online=' + s.body.online + ' project_id=' + s.body.project_id + ' pending=' + s.body.pending);
-            ws.close();
+            out('dogru token: OPEN (101)');
+            await new Promise(r => setTimeout(r, 1200));
+            out('status: ' + await status());
             const bad = new WebSocket(url, {headers: {Authorization: 'Bearer yanlis-token'}});
-            bad.on('unexpected-response', (req, res) => {
-              console.log('yanlis token: HTTP ' + res.statusCode);
-              clearTimeout(timer);
-              process.exit(0);
-            });
-            bad.on('error', (e) => { console.log('yanlis token: ERROR ' + e.message); clearTimeout(timer); process.exit(0); });
-            bad.on('open', () => { console.log('yanlis token: OPEN (BEKILMEDIK)'); clearTimeout(timer); process.exit(1); });
+            let bdone = false;
+            const bfin = (m, c) => { if (bdone) return; bdone = true; out(m); finish(c); };
+            bad.on('unexpected-response', (req, res) => bfin('yanlis token: HTTP ' + res.statusCode, res.statusCode === 401 ? 0 : 1));
+            bad.on('error', (e) => bfin('yanlis token: ERROR ' + e.message, 1));
+            bad.on('open', () => bfin('yanlis token: OPEN (BEKILMEDIK)', 1));
+            setTimeout(() => bfin('yanlis token: TIMEOUT', 1), 15000);
           });
-          ws.on('error', (e) => { console.log('dogru token: ERROR ' + e.message); process.exit(1); });
-          ws.on('unexpected-response', (req, res) => {
-            console.log('dogru token: HTTP ' + res.statusCode);
-            process.exit(1);
-          });
+          ws.on('error', (e) => { out('dogru token: ERROR ' + e.message); finish(1); });
+          ws.on('unexpected-response', (req, res) => { out('dogru token: HTTP ' + res.statusCode); finish(1); });
           EOF
-          node /tmp/wsprobe.cjs
+          node probe.cjs 2>&1 | tee /tmp/probe.txt
+          exit 0
+      - name: Sonuçları yükle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ws-probe-sonuc
+          path: /tmp/probe.txt
+          if-no-files-found: warn
