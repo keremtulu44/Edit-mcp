@@ -281,13 +281,22 @@ class RenderEngine(private val context: Context) {
         dst.drawBitmap(src, 0f, 0f, p)
     }
 
-    /** Önizleme ile export karesi arasındaki sayısal fark (0..255 ortalama kanal farkı). */
+    /**
+     * Önizleme ile export karesi arasındaki sayısal fark (0..255 ortalama kanal farkı).
+     * Önizleme boyutunda (w x h) ve export boyutunda (2w x 2h) render edilip export karesi
+     * önizleme boyutuna indirgenir; böylece farklı çözünürlük yolları karşılaştırılır.
+     * Aynı boyutta iki kez render etmek yalnızca determinizmi ölçer, parity'yi değil.
+     */
     fun parityDelta(project: JSONObject, timeMs: Long, w: Int, h: Int): Double {
-        val a = renderFrame(project, timeMs, w, h)
-        val b = renderFrame(project, timeMs, w, h)
+        val preview = renderFrame(project, timeMs, w, h)
+        val exportFull = renderFrame(project, timeMs, w * 2, h * 2)
+        val exportScaled = Bitmap.createScaledBitmap(exportFull, w, h, true)
+        val a = preview
+        val b = exportScaled
         val pa = IntArray(w * h); val pb = IntArray(w * h)
         a.getPixels(pa, 0, w, 0, 0, w, h)
         b.getPixels(pb, 0, w, 0, 0, w, h)
+        if (exportScaled !== exportFull) exportFull.recycle()
         var sum = 0.0
         var n = 0
         for (i in pa.indices step 16) {
