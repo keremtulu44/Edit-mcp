@@ -68,6 +68,6 @@ Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET 
 - `app/` — React Native UI, Android kaynakları, iOS şablonu; `app/android/app/src/main/java/com/clipforge/engine/` aktif Kotlin motoru.
 - `cloudflare/` — Worker, Durable Object, statik landing ve testler; `cloudflare/scripts/prepare.mjs` statik varlıkları üretir.
 - `catalog/` — manifest, shader ve lisans/audit kaynakları; `catalog/audit/` kaynak lisanslarını içerir.
-- `docs/` — tasarım dokümanları; `docs/ajan-senaryolari.md` ajan senaryoları ve yetenek boşlukları beyin fırtınası.
+- `docs/` — tasarım dokümanları; `docs/ajan-senaryolari.md` ajan senaryoları, `docs/plan-kutuphane-ve-ai-ozgurlugu.md` kütüphane ve dış AI aktarma özgürlüğü tam planı.
 - `validation/` — Kotlin/JVM doğrulama ve örnek kaynaklar; `scripts/` — APK, ikon ve temiz kaynak arşivi araçları.
 - `artifacts/`, `google_drive/`, `imza/`, `.tools/` — yalnızca yerel, Git dışı. İmza ve indirilen Drive arşivleri yayımlanmaz.
