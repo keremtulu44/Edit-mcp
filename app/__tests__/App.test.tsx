@@ -22,7 +22,8 @@ const mockEngine = {
   takeover: jest.fn(async () => JSON.stringify({takeover:true})),
   bridgeRequest: jest.fn(async () => JSON.stringify({ok:true})),
   applyOps: jest.fn(async () => JSON.stringify({version_after:2})),
-};
+  importTemplate: jest.fn(async () => JSON.stringify({imported:true,slots:1})),
+} as any;
 const originalWebSocket=global.WebSocket,originalFetch=global.fetch;
 let sockets:any[]=[];
 class FakeSocket {
@@ -99,6 +100,29 @@ it('shows an approval card for request_approval and returns the decision over co
   await act(async()=>{(buttons2.find((b:any)=>b.text==='Reddet') as any).onPress();});
   const sent2=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"a2"')));
   expect(sent2.result.approved).toBe(false);expect(sent2.result.reason).toBe('user_rejected');
+  spy.mockRestore();
+  await act(async()=>{tree.unmount();});
+});
+
+it('applies an imported template only after the approval card is accepted',async()=>{
+  const spy=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  await act(async()=>{sockets[0].open();});
+  const payload={project_json:JSON.stringify({id:'proj_test',version:1,tracks:[]}),asset_map:{slot:'asset_a'}};
+  // Reddet: native çağrılmaz
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'import_template',correlation_id:'i1',payload})});});
+  const reject=(spy.mock.calls[0]![2] as any[]).find((b:any)=>b.text==='Reddet') as any;
+  await act(async()=>{reject.onPress();});
+  const sent=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"i1"')));
+  expect(sent.result.approved).toBe(false);expect(mockEngine.importTemplate).not.toHaveBeenCalled();
+  // Onayla: native çağrılır ve sonuç correlation ile döner
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'import_template',correlation_id:'i2',payload})});});
+  const approve=(spy.mock.calls[1]![2] as any[]).find((b:any)=>b.text==='Onayla') as any;
+  await act(async()=>{approve.onPress();});
+  expect(mockEngine.importTemplate).toHaveBeenCalledWith(JSON.stringify(payload));
+  const sent2=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"i2"')));
+  expect(sent2.result.imported).toBe(true);
   spy.mockRestore();
   await act(async()=>{tree.unmount();});
 });

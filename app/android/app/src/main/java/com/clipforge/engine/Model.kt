@@ -131,6 +131,32 @@ object Invariants {
     }
 }
 
+object Templates {
+    /**
+     * Şablon projesini mevcut proje üzerine uygulanabilir patch'e çevirir.
+     * Şablondaki asset dizisi slot listesidir; klipler asset_map ile gerçek asset'lere bağlanır.
+     * id/version apply_project_patch tarafından mevcut projeden korunur.
+     */
+    fun importTemplate(current: JSONObject, template: JSONObject, assetMap: JSONObject): JSONObject {
+        val merged = JSONObject(Canonical.stringOf(template))
+        val currentAssets = current.optJSONArray("assets") ?: JSONArray()
+        merged.put("assets", JSONArray(currentAssets.toString()))
+        val tracks = merged.optJSONArray("tracks") ?: JSONArray()
+        for (t in 0 until tracks.length()) {
+            val clips = tracks.optJSONObject(t)?.optJSONArray("clips") ?: continue
+            for (c in 0 until clips.length()) {
+                val clip = clips.optJSONObject(c) ?: continue
+                val slot = clip.optString("asset_id", "")
+                if (slot.isNotEmpty()) {
+                    if (!assetMap.has(slot)) throw OpException("UNKNOWN_ASSET", "asset_map slot eksik: $slot")
+                    clip.put("asset_id", assetMap.getString(slot))
+                }
+            }
+        }
+        return merged
+    }
+}
+
 object Defaults {
     fun project(name: String = "Yeni Proje"): JSONObject = JSONObject().apply {
         put("schema_version", 1)

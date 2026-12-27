@@ -305,6 +305,10 @@ export default function App() {
             if (msg.type === 'request' && msg.action === 'request_approval') {
               const approved = await askApproval(msg.payload || {});
               result = {approved, reason: approved ? 'user_approved' : 'user_rejected'};
+            } else if (msg.type === 'request' && msg.action === 'import_template') {
+              const approved = await askApproval({summary_tr: 'Şablon uygulama (proje değişecek)', op_types: ['import_template']});
+              if (!approved) { result = {approved: false, reason: 'user_rejected'}; }
+              else { result = await call('importTemplate', JSON.stringify(msg.payload || {})); }
             } else if (msg.type === 'op' && needsApproval(msg.payload?.ops || []) &&
               typeof msg.payload?.approval_token !== 'string') {
               result = {error: 'APPROVAL_REQUIRED', message: 'Bu paket telefon onayı gerektirir; önce request_approval çağırın.'};

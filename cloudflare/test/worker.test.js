@@ -140,3 +140,28 @@ test('get_op_log accepts since_seq for delta reads and health exposes tools',asy
   r=await mcp(env,'get_op_log',{since_seq:-2});assert.equal((await r.json()).result.isError,true);
   const health=await (await call(env,'/health')).json();assert.equal(health.tools>20,true);
 });
+
+test('template library: save from snapshot, list, load, delete and import relay',async()=>{
+  const {env,phone}=environment();await connect(env);
+  phone.handler=msg=>{
+    if(msg.action==='backup_project')return {project_id:project,project_json:JSON.stringify({id:project,version:1,assets:[{id:'asset_a',name:'a.mp4',mime_type:'video/mp4',size_bytes:10}],tracks:[]}),version:1,op_log:[]};
+    if(msg.action==='import_template')return {action:'import_template',payload:msg.payload,imported:true};
+    return {action:msg.action};
+  };
+  let r=await mcp(env,'save_template',{name:'reklam-v1',note:'klip şablonu'});
+  let data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.saved,true);assert.equal(data.slots,1);
+  r=await mcp(env,'list_templates',{});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.count,1);assert.equal(data.templates[0].name,'reklam-v1');
+  r=await mcp(env,'load_template',{name:'reklam-v1'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.kind,'template');assert.equal(JSON.parse(data.project_json).version,1);
+  r=await mcp(env,'load_template',{name:'yok'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'save_template',{name:'kötü isim!'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'import_template',{project_json:JSON.stringify({id:project,version:1}),asset_map:{slot:'asset_a'}});
+  data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.imported,true);assert.equal(data.payload.asset_map.slot,'asset_a');
+  r=await mcp(env,'import_template',{project_json:'nope',asset_map:{}});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'delete_template',{name:'reklam-v1'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.deleted,true);
+  r=await mcp(env,'list_templates',{});assert.equal(JSON.parse((await r.json()).result.content[0].text).count,0);
+});

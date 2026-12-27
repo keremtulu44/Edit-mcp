@@ -224,6 +224,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             "get_export_status" -> exportStatus(p.getString("job_id"))
             "cancel_export" -> { requireAgent(); cancelExport(p.getString("job_id")) }
             "backup_project" -> backupSnapshot(p.optInt("limit", 25).coerceIn(1, 200))
+            "import_template" -> { requireAgent(); importTemplateInternal(p) }
             else -> throw OpException("UNKNOWN_ACTION", "bilinmeyen köprü işlemi: $action")
         }
     }
@@ -548,6 +549,27 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     private fun cancelExport(jobId: String): JSONObject {
         val job = jobs[jobId] ?: throw OpException("NOT_FOUND", "export işi yok: $jobId")
         job.cancel(); return JSONObject().put("cancelled", true)
+    }
+
+    @ReactMethod fun importTemplate(payloadJson: String, promise: Promise) = ok(promise) { importTemplateInternal(JSONObject(payloadJson)) }
+
+    /** WP-5: şablonu mevcut projeye uygular; slot→gerçek asset eşlemesi doğrulanır. */
+    private fun importTemplateInternal(p: JSONObject): JSONObject {
+        val template = JSONObject(p.getString("project_json"))
+        val map = p.getJSONObject("asset_map")
+        val current = executor.state()
+        val realIds = HashSet<String>()
+        val assets = current.optJSONArray("assets") ?: JSONArray()
+        for (i in 0 until assets.length()) realIds.add(assets.getJSONObject(i).optString("id"))
+        val keys = ArrayList<String>()
+        val it0 = map.keys()
+        while (it0.hasNext()) keys.add(it0.next())
+        for (k in keys) if (!realIds.contains(map.optString(k))) throw OpException("UNKNOWN_ASSET", "asset_map gerçek asset içermiyor: " + map.optString(k))
+        val merged = Templates.importTemplate(current, template, map)
+        val receipt = executor.applyOps(JSONObject().put("base_version", executor.version())
+            .put("source", "ajan").put("summary_tr", "şablon uygulandı: " + template.optString("name", "adsız"))
+            .put("ops", JSONArray().put(JSONObject().put("type", "apply_project_patch").put("project", merged))))
+        return receipt.put("imported", true).put("slots", keys.size)
     }
 
     @ReactMethod fun getCapabilities(promise: Promise) = ok(promise) { capabilities() }

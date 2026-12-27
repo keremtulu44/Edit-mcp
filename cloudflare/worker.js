@@ -73,8 +73,14 @@ const tools=[
   tool('cancel_export','Export işini iptal eder',{job_id:{type:'string'}},['job_id']),
   tool('backup_project','Yalnızca açıkça çağrıldığında proje JSON ve op log yedekler; medya yedeklenmez',{limit:{type:'integer',minimum:1,maximum:200,default:25},project_id:projectProperty}),
   tool('get_backup','Açıkça alınmış proje yedeğini getirir',{version:{type:['integer','string'],default:'latest'},project_id:projectProperty}),
+  tool('save_template','Aktif projeyi adlandırılmış şablon olarak kaydeder; medya slotları otomatik çıkarılır',{name:{type:'string'},note:{type:'string'},project_id:projectProperty},['name']),
+  tool('list_templates','Kayıtlı şablonları listeler',{project_id:projectProperty}),
+  tool('load_template','Şablon projesini okur; uygulamak için import_template kullanın',{name:{type:'string'},project_id:projectProperty},['name']),
+  tool('delete_template','Şablonu siler (kalıcı)',{name:{type:'string'},project_id:projectProperty},['name']),
+  tool('import_template','Şablonu telefondaki projeye uygular; asset_map slot→gerçek asset_id eşlemesi ister; telefon onayı gerektirir',{project_json:{type:'string'},asset_map:{type:'object'},project_id:projectProperty},['project_json','asset_map']),
 ];
-const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','preview_ops','request_approval','render_still','get_export_file','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project']);
+const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','preview_ops','request_approval','render_still','get_export_file','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project','import_template']);
+const templateNameValid=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,48}$/.test(value);
 function base64Bytes(value){if(typeof value!=='string'||value.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(value))return -1;const n=value.length/4*3-(value.endsWith('==')?2:value.endsWith('=')?1:0);try{if(btoa(atob(value))!==value)return -1;}catch{return -1;}return n;}
 function validate(action,b) {
   if(b.project_id!==undefined&&!idValid(b.project_id))return 'INVALID_PROJECT_ID';
@@ -83,6 +89,8 @@ function validate(action,b) {
   if(action==='request_approval'){if(typeof b.summary_tr!=='string'||!b.summary_tr.trim()||b.summary_tr.length>1000)return 'INVALID_OP_PAYLOAD';if(b.op_types!==undefined&&(!Array.isArray(b.op_types)||b.op_types.length>12||b.op_types.some(x=>typeof x!=='string')))return 'INVALID_OP_PAYLOAD';if(b.affected_count!==undefined&&(!Number.isInteger(b.affected_count)||b.affected_count<0))return 'INVALID_OP_PAYLOAD';}
   if(action==='render_still'){if(!Number.isInteger(b.time_ms)||b.time_ms<0||b.time_ms>86400000)return 'INVALID_TIMES';if(b.width!==undefined&&(!Number.isInteger(b.width)||b.width<64||b.width>2160))return 'INVALID_SIZE';}
   if(action==='get_export_file'&&(typeof b.job_id!=='string'||!b.job_id||b.job_id.length>128))return 'INVALID_JOB';
+  if(action==='save_template'||action==='load_template'||action==='delete_template')if(!templateNameValid(b.name))return 'INVALID_TEMPLATE_NAME';
+  if(action==='import_template'){if(typeof b.project_json!=='string'||!b.project_json||b.project_json.length>524288)return 'INVALID_TEMPLATE';let tpl;try{tpl=JSON.parse(b.project_json);}catch{return 'INVALID_TEMPLATE';}if(!tpl||typeof tpl!=='object'||Array.isArray(tpl))return 'INVALID_TEMPLATE';if(!b.asset_map||typeof b.asset_map!=='object'||Array.isArray(b.asset_map))return 'INVALID_TEMPLATE';}
   if(action==='get_op_log'){if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';if(b.since_seq!==undefined&&(!Number.isInteger(b.since_seq)||b.since_seq<0))return 'INVALID_LIMIT';}
   if(action==='backup_project')if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';
   if(action==='get_frames'||action==='get_media')if(b.max_size!==undefined&&(!Number.isInteger(b.max_size)||b.max_size<64||b.max_size>640))return 'INVALID_SIZE';
@@ -140,6 +148,40 @@ async function toolCall(name,args,request,env) {
   if(name==='list_facets')return facets();
   if(name==='get_bridge_status'){const r=await status(request,env);return {status:r.status,...await r.json()};}
   if(name==='get_backup'){const r=await getBackup(request,env,a.project_id,a.version??'latest');return {status:r.status,...await r.json()};}
+  if(name==='save_template'){
+    const denied=authError(request,env);if(denied)return denied;
+    const relay=await internal(hub(env),'/relay',{type:'request',action:'backup_project',payload:{limit:25,project_id:a.project_id}});
+    const snap=await relay.json();
+    if(!snap.project_id||!snap.project_json)return {status:relay.status,...snap};
+    let project;try{project=JSON.parse(snap.project_json);}catch{return {error:'INVALID_JSON',status:400};}
+    if(!Array.isArray(project.assets))return {error:'INVALID_TEMPLATE',status:400};
+    const r=await internal(hub(env),'/template/save',{project_id:snap.project_id,name:a.name,note:a.note,project_json:snap.project_json});
+    return {status:r.status,...await r.json()};
+  }
+  if(name==='list_templates'){
+    const denied=authError(request,env);if(denied)return denied;
+    let project=a.project_id;
+    if(!project){const r=await hub(env).fetch('https://hub/status');project=(await r.json()).project_id;}
+    if(!project)return {error:'NOT_FOUND',status:404};
+    const r=await hub(env).fetch(`https://hub/templates?project_id=${encodeURIComponent(project)}`);
+    return {status:r.status,...await r.json()};
+  }
+  if(name==='load_template'){
+    const denied=authError(request,env);if(denied)return denied;
+    let project=a.project_id;
+    if(!project){const r=await hub(env).fetch('https://hub/status');project=(await r.json()).project_id;}
+    if(!project)return {error:'NOT_FOUND',status:404};
+    const r=await hub(env).fetch(`https://hub/template/${encodeURIComponent(a.name)}?project_id=${encodeURIComponent(project)}`);
+    return {status:r.status,...await r.json()};
+  }
+  if(name==='delete_template'){
+    const denied=authError(request,env);if(denied)return denied;
+    let project=a.project_id;
+    if(!project){const r=await hub(env).fetch('https://hub/status');project=(await r.json()).project_id;}
+    if(!project)return {error:'NOT_FOUND',status:404};
+    const r=await internal(hub(env),'/template/delete',{project_id:project,name:a.name});
+    return {status:r.status,...await r.json()};
+  }
   if(name==='relay_ops'||actionNames.has(name)){
     const r=await relayAction(request,env,name,a),data=await r.json();
     return {status:r.status,...(Array.isArray(data)?{items:data}:data)};

@@ -2,6 +2,8 @@ const json=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'cont
 const err=(error,status=400)=>json({error},status);
 const hash=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))].map(b=>b.toString(16).padStart(2,'0')).join('');
 const canonical=v=>v===null?'null':Array.isArray(v)?'['+v.map(canonical).join(',')+']':typeof v==='object'?'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}':typeof v==='number'?(Number.isInteger(v)?String(v):Number(v.toFixed(6)).toString()):JSON.stringify(v);
+const templateNameValid=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,48}$/.test(value);
+const idValid=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{8,96}$/.test(value);
 async function validLog(log) {let prev=null;for(const entry of log){if(!entry||typeof entry.hash!=='string'||!(/^[a-f0-9]{64}$/.test(entry.hash)))return false;if(typeof entry.prev_hash!=='string'||!(entry.prev_hash==='genesis'||/^[a-f0-9]{64}$/.test(entry.prev_hash)))return false;if(prev!==null&&entry.prev_hash!==prev)return false;const copy={...entry};delete copy.hash;if(await hash(entry.prev_hash+canonical(copy))!==entry.hash)return false;prev=entry.hash;}return true;}
 
 export function bridgeErrorStatus(error) {
@@ -75,6 +77,41 @@ export class SessionHub {
     if(p.startsWith('/backup/')) {
       const key=p.slice(8),project=url.searchParams.get('project_id');if(!project)return err('INVALID_PROJECT_ID',400);
       const r=await this.state.storage.get(`backup:${project}:${key}`);return r?json(r):err('NOT_FOUND',404);
+    }
+    if(p==='/template/save'&&request.method==='POST') {
+      const b=await request.json();
+      if(!b.project_id||!idValid(b.project_id))return err('INVALID_PROJECT_ID',400);
+      if(!templateNameValid(b.name))return err('INVALID_TEMPLATE_NAME',400);
+      if(typeof b.project_json!=='string'||new TextEncoder().encode(b.project_json).length>524288)return err('PAYLOAD_TOO_LARGE',413);
+      let project;try{project=JSON.parse(b.project_json);}catch{return err('INVALID_JSON',400);}
+      if(project.id!==b.project_id)return err('PROJECT_MISMATCH',409);
+      if(!Array.isArray(project.assets))return err('INVALID_TEMPLATE',400);
+      const slots=project.assets.map(a=>({asset_id:a.id,name:a.name||a.id,mime_type:a.mime_type||null,size_bytes:a.size_bytes||0}));
+      const record={kind:'template',project_id:b.project_id,name:b.name,note:typeof b.note==='string'?b.note.slice(0,300):'',project_json:b.project_json,version:project.version,asset_slots:slots,saved_at:Date.now()};
+      await this.state.storage.put(`template:${b.project_id}:${b.name}`,record);
+      const index=(await this.state.storage.get(`templates:${b.project_id}`))||[];
+      if(!index.includes(b.name)){index.push(b.name);await this.state.storage.put(`templates:${b.project_id}`,index.slice(0,100));}
+      return json({saved:true,name:b.name,slots:slots.length});
+    }
+    if(p==='/templates'&&request.method==='GET') {
+      const project=url.searchParams.get('project_id');if(!project||!idValid(project))return err('INVALID_PROJECT_ID',400);
+      const index=(await this.state.storage.get(`templates:${project}`))||[];
+      const items=[];
+      for(const name of index){const r=await this.state.storage.get(`template:${project}:${name}`);if(r)items.push({name:r.name,note:r.note,version:r.version,slots:(r.asset_slots||[]).length,saved_at:r.saved_at});}
+      return json({project_id:project,templates:items,count:items.length});
+    }
+    if(p.startsWith('/template/')&&request.method==='GET') {
+      const key=p.slice(10),project=url.searchParams.get('project_id');if(!project||!idValid(project))return err('INVALID_PROJECT_ID',400);
+      const r=await this.state.storage.get(`template:${project}:${key}`);return r?json(r):err('TEMPLATE_NOT_FOUND',404);
+    }
+    if(p==='/template/delete'&&request.method==='POST') {
+      const b=await request.json();
+      if(!b.project_id||!idValid(b.project_id))return err('INVALID_PROJECT_ID',400);
+      if(!templateNameValid(b.name))return err('INVALID_TEMPLATE_NAME',400);
+      await this.state.storage.delete(`template:${b.project_id}:${b.name}`);
+      const index=(await this.state.storage.get(`templates:${b.project_id}`))||[];
+      await this.state.storage.put(`templates:${b.project_id}`,index.filter(n=>n!==b.name));
+      return json({deleted:true,name:b.name});
     }
     return err('NOT_FOUND',404);
   }

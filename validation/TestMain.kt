@@ -212,5 +212,25 @@ fun main() {
             .put("effect_id", "none").put("when", "out"))))
     check(!ex.state().getJSONArray("tracks").getJSONObject(1).getJSONArray("clips").getJSONObject(0).has("transition_out"))
     println("OPS_TRANSITION_NONE=OK")
+    // WP-5: Templates.importTemplate — slot eşleme + eksik slot reddi
+    val template = JSONObject().put("id", "proj_template").put("version", 9)
+        .put("settings", JSONObject().put("fps", 30).put("width", 1080).put("height", 1920))
+        .put("assets", JSONArray().put(JSONObject().put("id", "slot_video").put("type", "video")))
+        .put("tracks", JSONArray().put(JSONObject().put("id", "track_v1").put("type", "video").put("clips", JSONArray()
+            .put(JSONObject().put("id", "tpl_clip").put("asset_id", "slot_video")
+                .put("timeline_start_ms", 0).put("duration_ms", 2000)))))
+        .put("markers", JSONArray().put(JSONObject().put("id", "m_0").put("time_ms", 500).put("label", "x")))
+    val tplPatch = Templates.importTemplate(ex.state(), template, JSONObject().put("slot_video", "asset_demo_a"))
+    check(tplPatch.getJSONArray("tracks").getJSONObject(0).getJSONArray("clips").getJSONObject(0).getString("asset_id") == "asset_demo_a")
+    check(tplPatch.getJSONArray("assets").getJSONObject(0).getString("id").startsWith("asset_")) // gerçek asset dizisi korundu
+    val imported = ex.applyOps(JSONObject().put("base_version", ex.version()).put("source", "ajan")
+        .put("ops", JSONArray().put(JSONObject().put("type", "apply_project_patch").put("project", tplPatch))))
+    val proj = imported.getJSONObject("project")
+    check(proj.getString("id") == ex.state().getString("id")) // id korundu
+    check(proj.getJSONObject("settings").getInt("width") == 1080) // şablon ayarları geldi
+    try {
+        Templates.importTemplate(ex.state(), template, JSONObject())
+        error("UNKNOWN_ASSET_NOT_DETECTED")
+    } catch (e: OpException) { check(e.code == "UNKNOWN_ASSET"); println("TEMPLATE_IMPORT=OK") }
     mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }
