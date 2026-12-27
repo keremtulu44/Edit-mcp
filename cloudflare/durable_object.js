@@ -32,7 +32,14 @@ export class SessionHub {
     }
     if(p==='/status') {
       const ws=this.phone(),attachment=ws?this.attachment(ws):{};
-      return json({online:!!ws,pending:this.pending.size,project_id:attachment.project_id||await this.state.storage.get('last_project')||null,connected_at:attachment.connected_at||null});
+      return json({online:!!ws,pending:this.pending.size,project_id:attachment.project_id||await this.state.storage.get('last_project')||null,connected_at:attachment.connected_at||null,handshakes:(await this.state.storage.get('handshakes'))||[]});
+    }
+    if(p==='/handshake'&&request.method==='POST') {
+      const b=await request.json().catch(()=>({}));
+      const list=(await this.state.storage.get('handshakes'))||[];
+      list.push({project_id:typeof b.project_id==='string'?b.project_id:'',reason:typeof b.reason==='string'?b.reason:'',at:Number(b.at)||Date.now()});
+      await this.state.storage.put('handshakes',list.slice(-8));
+      return json({ok:true});
     }
     if(p==='/relay'&&request.method==='POST') {
       const b=await request.json(),phone=this.phone();if(!phone)return err('PHONE_DISCONNECTED',503);

@@ -64,6 +64,14 @@ def main():
         out.write(dexdir/'classes.dex','classes.dex')
     decoded=TOOLS/'apk-base'; reset(decoded); new=TOOLS/'engine-smali'; reset(new)
     run([jdk/'bin/java','-jar',apktool,'d','-f','-o',decoded,base],env,capture=True)
+    # Taban APK'nın manifest'i INTERNET iznini içermeyebilir; köprü WebSocket'i için zorunlu.
+    # İzin yoksa uygulama ağa hiç çıkamaz ve sunucu tarafında hiçbir iz bırakmaz.
+    manifest_path=decoded/'AndroidManifest.xml'; manifest_text=manifest_path.read_text()
+    if 'android.permission.INTERNET' not in manifest_text:
+        manifest_text=manifest_text.replace('<manifest','<manifest',1)
+        manifest_text=re.sub(r'(<manifest[^>]*>)',r'\1\n    <uses-permission android:name="android.permission.INTERNET" />',manifest_text,count=1)
+        manifest_path.write_text(manifest_text)
+        print('UYARI: taban manifestte INTERNET izni yoktu; eklendi.')
     run([jdk/'bin/java','-jar',apktool,'d','-f','-r','-o',new,tiny],env,capture=True)
     target=decoded/'smali/com/clipforge/engine'; target.mkdir(parents=True,exist_ok=True)
     tops={p.stem for p in sources}
@@ -91,7 +99,7 @@ def main():
     verify=run([sdk/'build-tools/34.0.0/apksigner','verify','--verbose',output],env,capture=True)
     if 'Verified using v2 scheme (APK Signature Scheme v2): true' not in verify: raise SystemExit('APK v2 imzası doğrulanamadı')
     badging=run([sdk/'build-tools/34.0.0/aapt2','dump','badging',output],env,capture=True)
-    for expected in [f"package: name='com.clipforge' versionCode='{version}' versionName='{version}.0'","application-label:'ClipMcp'","native-code: 'arm64-v8a'"]:
+    for expected in [f"package: name='com.clipforge' versionCode='{version}' versionName='{version}.0'","application-label:'ClipMcp'","native-code: 'arm64-v8a'","uses-permission: name='android.permission.INTERNET'"]:
         if expected not in badging: raise SystemExit('APK kimliği doğrulanamadı: '+expected)
     digest=hashlib.sha256(output.read_bytes()).hexdigest(); (artifacts/f'ClipMcp-v{version}.apk.sha256').write_text(f'{digest}  {output.name}\n')
     (artifacts/'verification.txt').write_text(verify+'\n'+badging.splitlines()[0]+'\n'+next(x for x in badging.splitlines() if x.startswith('application-label:'))+'\n'+next(x for x in badging.splitlines() if x.startswith('native-code:'))+'\nSHA256: '+digest+'\n')

@@ -1,7 +1,17 @@
 export type BridgeConfig = {url: string; token: string};
 
+const LOCAL_AUTHORITY = /^(?:localhost|127\.0\.0\.1|10\.0\.2\.2)(?::[0-9]+)?(?:\/|$)/i;
+
 export function normalizeBridgeUrl(value: string): string {
-  const url = value.trim().replace(/\/+$/, '');
+  let url = value.trim().replace(/\/+$/, '');
+  if (!url) throw new Error('Worker adresi boş olamaz.');
+  // Kullanıcı bazen http:// yazar veya şemayı atlar; yerel adresler hariç https'e yükselt.
+  const withScheme = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(url);
+  if (withScheme) {
+    if (/^http$/i.test(withScheme[1]) && !LOCAL_AUTHORITY.test(withScheme[2])) url = 'https://' + withScheme[2];
+  } else {
+    url = (LOCAL_AUTHORITY.test(url) ? 'http://' : 'https://') + url;
+  }
   if (!/^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?(?:\/[^\s?#]*)?$/i.test(url) &&
       !/^http:\/\/(?:localhost|127\.0\.0\.1|10\.0\.2\.2)(?::[0-9]+)?(?:\/[^\s?#]*)?$/i.test(url)) {
     throw new Error('Geçerli bir HTTPS Worker adresi girin; kullanıcı adı, sorgu veya fragment kullanmayın.');

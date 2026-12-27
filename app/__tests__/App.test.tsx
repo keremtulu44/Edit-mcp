@@ -51,6 +51,9 @@ it('parses native JSON and preserves plain results',async()=>{
 
 it('normalizes HTTPS URLs, rejects token leakage in URLs, and builds a single-project socket',()=>{
   expect(normalizeBridgeUrl(' https://bridge.example.workers.dev/ ')).toBe('https://bridge.example.workers.dev');
+  expect(normalizeBridgeUrl('http://bridge.example.workers.dev')).toBe('https://bridge.example.workers.dev');
+  expect(normalizeBridgeUrl('bridge.example.workers.dev/')).toBe('https://bridge.example.workers.dev');
+  expect(normalizeBridgeUrl('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787');
   expect(()=>normalizeBridgeUrl('https://bridge.example.workers.dev?token=bad')).toThrow();
   expect(()=>validateBridgeToken('bad token')).toThrow();
   expect(bridgeSocketUrl('https://bridge.example.workers.dev','proj_test')).toBe('wss://bridge.example.workers.dev/ws?project_id=proj_test');
@@ -86,6 +89,17 @@ it('disconnects in background and reconnects in foreground without automatic bac
   await act(async()=>{listener('background');});expect(sockets[0].readyState).toBe(3);
   await act(async()=>{listener('active');});expect(sockets).toHaveLength(2);expect(global.fetch).not.toHaveBeenCalled();
   await act(async()=>{tree.unmount();});spy.mockRestore();
+});
+
+it('shows the socket error detail in the bridge card when the connection fails',async()=>{
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});expect(sockets).toHaveLength(1);
+  await act(async()=>{sockets[0].onerror?.({message:'Network request failed'});});
+  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  await act(async()=>{tab.props.onPress();});
+  const text=JSON.stringify(tree.toJSON());
+  expect(text).toContain('Bağlantı hatası: Network request failed');expect(text).toContain('Çevrimdışı');
+  await act(async()=>{tree.unmount();});
 });
 
 it('sends backup only when the manual button is pressed',async()=>{

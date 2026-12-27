@@ -51,6 +51,7 @@ export default function App() {
   const [bridgeUrl, setBridgeUrl] = useState('');
   const [bridgeToken, setBridgeToken] = useState('');
   const [bridgeState, setBridgeState] = useState<'offline' | 'connecting' | 'online'>('offline');
+  const [bridgeError, setBridgeError] = useState('');
   const playTimer = useRef<any>(null);
   const socket = useRef<any>(null);
   const bridgeConfig = useRef<{url: string; token: string} | null>(null);
@@ -134,7 +135,7 @@ export default function App() {
   const connectBridge = useCallback((config: {url: string; token: string}) => {
     if (!appActive.current || manualDisconnect.current) return;
     closeSocket();
-    setBridgeState('connecting');
+    setBridgeState('connecting'); setBridgeError('');
     const schedule = () => {
       if (!appActive.current || manualDisconnect.current || reconnectTimer.current) return;
       const delay = reconnectDelay.current;
@@ -151,18 +152,27 @@ export default function App() {
       socket.current = ws;
       ws.onopen = () => {
         if (socket.current !== ws) return;
-        reconnectDelay.current = 5000; lastPong.current = Date.now(); setBridgeState('online');
+        reconnectDelay.current = 5000; lastPong.current = Date.now(); setBridgeState('online'); setBridgeError('');
+        call<Cap>('getCapabilities').then(setCap).catch(() => {});
         heartbeatTimer.current = setInterval(() => {
           if (socket.current !== ws || ws.readyState !== 1) return;
           if (Date.now() - lastPong.current > 65000) { ws.close(); return; }
           ws.send(JSON.stringify({type: 'ping'}));
         }, 25000);
       };
-      ws.onerror = () => { if (socket.current === ws) { setBridgeState('offline'); try { ws.close(); } catch {} schedule(); } };
-      ws.onclose = () => {
+      ws.onerror = (e: any) => {
+        if (socket.current !== ws) return;
+        setBridgeState('offline');
+        setBridgeError('Bağlantı hatası: ' + (e?.message || 'ağ hatası — istek sunucuya ulaşmadı'));
+        try { ws.close(); } catch {}
+        schedule();
+      };
+      ws.onclose = (e: any) => {
         if (socket.current !== ws) return;
         if (heartbeatTimer.current) clearInterval(heartbeatTimer.current);
-        socket.current = null; setBridgeState('offline'); schedule();
+        socket.current = null; setBridgeState('offline');
+        setBridgeError(prev => prev || ('Bağlantı kapandı (kod ' + (e?.code ?? '?') + (e?.reason ? ': ' + e.reason : '') + ')'));
+        schedule();
       };
       ws.onmessage = async (event: any) => {
         try {
@@ -176,7 +186,7 @@ export default function App() {
           if (mutatesProject(msg) && !result?.error) { await refresh(); await renderPreview(playheadRef.current); }
         } catch (e: any) { setStatus(e.message); }
       };
-    })().catch((e: any) => { setBridgeState('offline'); setStatus(e.message); schedule(); });
+    })().catch((e: any) => { setBridgeState('offline'); setBridgeError(e.message); setStatus(e.message); schedule(); });
   }, [closeSocket, refresh, renderPreview]);
   connectRef.current = connectBridge;
 
@@ -188,7 +198,7 @@ export default function App() {
         if (!mounted || !config?.url || !config?.token) return;
         const saved = {url: normalizeBridgeUrl(config.url), token: validateBridgeToken(config.token)};
         bridgeConfig.current = saved; setBridgeUrl(saved.url); setBridgeToken(saved.token); connectBridge(saved);
-      } catch (e: any) { if (mounted) setStatus('Köprü ayarı okunamadı: ' + e.message); }
+      } catch (e: any) { if (mounted) { setBridgeError(e.message); setStatus('Köprü ayarı okunamadı: ' + e.message); } }
     })();
     const sub = AppState.addEventListener('change', state => {
       appActive.current = state === 'active';
@@ -200,11 +210,13 @@ export default function App() {
   }, [closeSocket, connectBridge]);
 
   const saveAndConnect = async () => {
-    const config = {url: normalizeBridgeUrl(bridgeUrl), token: validateBridgeToken(bridgeToken)};
-    await call('saveBridgeConfig', config.url, config.token);
-    bridgeConfig.current = config; manualDisconnect.current = false; reconnectDelay.current = 5000;
-    setBridgeUrl(config.url); setBridgeToken(config.token); connectBridge(config);
-    setStatus('Ayarlar kaydedildi; bağlantı kuruluyor.');
+    try {
+      const config = {url: normalizeBridgeUrl(bridgeUrl), token: validateBridgeToken(bridgeToken)};
+      await call('saveBridgeConfig', config.url, config.token);
+      bridgeConfig.current = config; manualDisconnect.current = false; reconnectDelay.current = 5000;
+      setBridgeUrl(config.url); setBridgeToken(config.token); connectBridge(config);
+      setStatus('Ayarlar kaydedildi; bağlantı kuruluyor.');
+    } catch (e: any) { setBridgeError(e.message); throw e; }
   };
 
   const disconnectBridge = async () => {
@@ -433,6 +445,7 @@ export default function App() {
             <TextInput style={S.input} value={bridgeToken} onChangeText={setBridgeToken}
               autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Kendi seçtiğin token" placeholderTextColor={C.dim} />
             <Text style={S.dimTxt}>Durum: {{offline: 'Çevrimdışı', connecting: 'Bağlanıyor', online: 'Çevrimiçi'}[bridgeState]} · Proje: {project?.id}</Text>
+            {bridgeError ? <Text style={S.bridgeErr}>{bridgeError}</Text> : null}
             <Text style={S.dimTxt}>Aynı tokenı Cloudflare secret alanına ve Arena’ya güvenli biçimde ver; burada paylaşma. Uygulama ön plandayken bağlanır.</Text>
             <View style={S.rowWrap}>
               <TouchableOpacity style={S.btn} onPress={() => run(saveAndConnect)}><Text style={S.btnTxt}>Kaydet ve Bağlan</Text></TouchableOpacity>
@@ -535,6 +548,7 @@ const S = StyleSheet.create({
   effName: {color: C.accent, fontSize: 13, fontWeight: '700'},
   logTxt: {color: C.dim, fontSize: 11, lineHeight: 17},
   okTxt: {color: C.ok, fontSize: 11, marginTop: 6},
+  bridgeErr: {color: C.danger, fontSize: 11, marginBottom: 4},
   status: {color: C.dim, fontSize: 11, marginTop: 6, marginBottom: 10},
   progressBg: {height: 8, backgroundColor: C.panel2, borderRadius: 4, marginTop: 8, overflow: 'hidden'},
   progressFill: {height: 8, backgroundColor: C.accent},
