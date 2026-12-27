@@ -1,0 +1,78 @@
+name: WS probe (deploy edilmiş köprü)
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      bridge_url:
+        description: 'Worker URL'
+        required: false
+        default: 'https://edit.keremmmtulu44.workers.dev'
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    env:
+      BRIDGE_URL: ${{ github.event.inputs.bridge_url || 'https://edit.keremmmtulu44.workers.dev' }}
+      TOKEN: ${{ secrets.CLIPMCP_BRIDGE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: WebSocket el sıkışması + DO online durumu
+        run: |
+          mkdir -p /tmp/probe && cd /tmp/probe
+          npm init -y >/dev/null 2>&1
+          npm install ws --silent 2>&1 | tail -2
+          cat > probe.cjs <<'EOF'
+          const WebSocket = require('ws');
+          const base = process.env.BRIDGE_URL.replace(/^http/i, 'ws');
+          const url = base + '/ws?project_id=proj_wsprobe0001';
+          const token = process.env.TOKEN;
+          const out = (m) => console.log('[probe] ' + m);
+          const status = async () => {
+            try {
+              const r = await fetch(process.env.BRIDGE_URL + '/status', {headers: {Authorization: 'Bearer ' + token}});
+              return 'http=' + r.status + ' body=' + (await r.text()).slice(0, 200);
+            } catch (e) { return 'HATA ' + e.message; }
+          };
+          (async () => {
+            out('url=' + url);
+            out('token_uzunluk=' + (token ? token.length : 0));
+            out('ONCESI status: ' + await status());
+            const ws = new WebSocket(url, {headers: {Authorization: 'Bearer ' + token}});
+            const timer = setTimeout(() => { out('A: TIMEOUT'); finish(2); }, 25000);
+            let done = false;
+            function finish(code) { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch {} process.exit(code); }
+            ws.on('open', async () => {
+              out('A (yalniz Authorization): OPEN (101)');
+              await new Promise(r => setTimeout(r, 800));
+              out('status: ' + await status());
+              // RN/OkHttp gibi: Origin + okhttp User-Agent
+              const headers = {Authorization: 'Bearer ' + token, Origin: 'https://edit.keremmmtulu44.workers.dev', 'User-Agent': 'okhttp/4.12.0'};
+              const b = new WebSocket(url, {headers});
+              const bt = setTimeout(() => { out('B (Origin+okhttp): TIMEOUT'); finish(1); }, 20000);
+              b.on('open', () => { out('B (Origin+okhttp UA): OPEN (101)'); clearTimeout(bt); b.close();
+                const bad = new WebSocket(url, {headers: {Authorization: 'Bearer yanlis-token'}});
+                let bdone = false;
+                const bfin = (m, c) => { if (bdone) return; bdone = true; out(m); finish(c); };
+                bad.on('unexpected-response', (req, res) => bfin('C (yanlis token): HTTP ' + res.statusCode, res.statusCode === 401 ? 0 : 1));
+                bad.on('error', (e) => bfin('C (yanlis token): ERROR ' + e.message, 1));
+                bad.on('open', () => bfin('C (yanlis token): OPEN (BEKILMEDIK)', 1));
+                setTimeout(() => bfin('C (yanlis token): TIMEOUT', 1), 15000);
+              });
+              b.on('error', (e) => { out('B (Origin+okhttp): ERROR ' + e.message); clearTimeout(bt); finish(1); });
+              b.on('unexpected-response', (req, res) => { out('B (Origin+okhttp): HTTP ' + res.statusCode); clearTimeout(bt); finish(1); });
+            });
+            ws.on('error', (e) => { out('A: ERROR ' + e.message); finish(1); });
+            ws.on('unexpected-response', (req, res) => { out('A: HTTP ' + res.statusCode); finish(1); });
+          })();
+          EOF
+          node probe.cjs 2>&1 | tee /tmp/probe.txt
+          exit 0
+      - name: Sonucu issue olarak yaz
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --title "WS probe sonucu (${{ github.run_id }})" --body-file /tmp/probe.txt 2>&1

@@ -145,7 +145,15 @@ export default {async fetch(request,env={}) {
     if(p==='/health'&&request.method==='GET')return json({service:'clipmcp-bridge',status:'ok',version:'1.0.0',catalog:manifests.length,token_configured:configured(env),durable_object_configured:!!env.SESSION_HUB});
     if(['/pair','/exchange','/revoke'].includes(p))return err(p==='/revoke'?'TOKEN_MANAGED_IN_DASHBOARD':'PAIRING_DISABLED',410);
     if(p==='/ws'&&request.headers.get('upgrade')?.toLowerCase()==='websocket'){
-      const denied=authError(request,env);if(denied)return denied;const project=url.searchParams.get('project_id');if(!idValid(project))return err('INVALID_PROJECT_ID',400);
+      const project=url.searchParams.get('project_id');
+      const denied=authError(request,env);
+      let reason=null;
+      if(denied)reason=denied.status===503?'BRIDGE_TOKEN_NOT_CONFIGURED':'UNAUTHORIZED';
+      else if(!idValid(project))reason='INVALID_PROJECT_ID';
+      if(reason){
+        try{await internal(hub(env),'/handshake',{project_id:project||'',reason,at:Date.now()});}catch{}
+        return reason==='INVALID_PROJECT_ID'?err('INVALID_PROJECT_ID',400):denied;
+      }
       return hub(env).fetch(new Request('https://hub/ws',{headers:{upgrade:'websocket','x-project-id':project}}));
     }
     if(p==='/status'&&request.method==='GET'){

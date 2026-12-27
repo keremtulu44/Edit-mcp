@@ -21252,7 +21252,14 @@ var SessionHub = class {
     }
     if (p === "/status") {
       const ws = this.phone(), attachment = ws ? this.attachment(ws) : {};
-      return json({ online: !!ws, pending: this.pending.size, project_id: attachment.project_id || await this.state.storage.get("last_project") || null, connected_at: attachment.connected_at || null });
+      return json({ online: !!ws, pending: this.pending.size, project_id: attachment.project_id || await this.state.storage.get("last_project") || null, connected_at: attachment.connected_at || null, handshakes: await this.state.storage.get("handshakes") || [] });
+    }
+    if (p === "/handshake" && request.method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      const list2 = await this.state.storage.get("handshakes") || [];
+      list2.push({ project_id: typeof b.project_id === "string" ? b.project_id : "", reason: typeof b.reason === "string" ? b.reason : "", at: Number(b.at) || Date.now() });
+      await this.state.storage.put("handshakes", list2.slice(-8));
+      return json({ ok: true });
     }
     if (p === "/relay" && request.method === "POST") {
       const b = await request.json(), phone = this.phone();
@@ -21586,10 +21593,18 @@ var worker_default = { async fetch(request, env = {}) {
     if (p === "/health" && request.method === "GET") return json2({ service: "clipmcp-bridge", status: "ok", version: "1.0.0", catalog: manifests_default.length, token_configured: configured(env), durable_object_configured: !!env.SESSION_HUB });
     if (["/pair", "/exchange", "/revoke"].includes(p)) return err2(p === "/revoke" ? "TOKEN_MANAGED_IN_DASHBOARD" : "PAIRING_DISABLED", 410);
     if (p === "/ws" && request.headers.get("upgrade")?.toLowerCase() === "websocket") {
-      const denied = authError(request, env);
-      if (denied) return denied;
       const project = url.searchParams.get("project_id");
-      if (!idValid(project)) return err2("INVALID_PROJECT_ID", 400);
+      const denied = authError(request, env);
+      let reason = null;
+      if (denied) reason = denied.status === 503 ? "BRIDGE_TOKEN_NOT_CONFIGURED" : "UNAUTHORIZED";
+      else if (!idValid(project)) reason = "INVALID_PROJECT_ID";
+      if (reason) {
+        try {
+          await internal(hub(env), "/handshake", { project_id: project || "", reason, at: Date.now() });
+        } catch {
+        }
+        return reason === "INVALID_PROJECT_ID" ? err2("INVALID_PROJECT_ID", 400) : denied;
+      }
       return hub(env).fetch(new Request("https://hub/ws", { headers: { upgrade: "websocket", "x-project-id": project } }));
     }
     if (p === "/status" && request.method === "GET") {
