@@ -7,15 +7,37 @@ import java.util.Locale
 
 /** Kanonik JSON: anahtarlar sıralı, boşluk yok. Telefon ile ajan arasında hash eşitliğinin temeli. */
 object Canonical {
+    private fun quote(value: String): String = buildString {
+        append('"')
+        var i = 0
+        while (i < value.length) {
+            val c = value[i]
+            when (c) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\b' -> append("\\b")
+                '\u000c' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (c.code < 0x20 || (c.isHighSurrogate() && (i + 1 >= value.length || !value[i + 1].isLowSurrogate())) || (c.isLowSurrogate() && (i == 0 || !value[i - 1].isHighSurrogate()))) {
+                    append("\\u").append(c.code.toString(16).padStart(4, '0'))
+                } else append(c)
+            }
+            i++
+        }
+        append('"')
+    }
+
     fun stringOf(v: Any?): String = when (v) {
-        null -> "null"
+        null, JSONObject.NULL -> "null"
         is JSONObject -> buildString {
             append('{')
             val names = v.names() ?: JSONArray()
             val keys: List<String> = (0 until names.length()).map { i -> names.getString(i) }.sorted()
             keys.forEachIndexed { i, k ->
                 if (i > 0) append(',')
-                append(JSONObject.quote(k)).append(':').append(stringOf(v.get(k)))
+                append(quote(k)).append(':').append(stringOf(v.get(k)))
             }
             append('}')
         }
@@ -34,13 +56,14 @@ object Canonical {
         is Float -> stringOf(v.toDouble())
         is Number -> v.toString()
         is Boolean -> v.toString()
-        else -> JSONObject.quote(v.toString())
+        else -> quote(v.toString())
     }
 
-    fun hash(v: Any?): String {
-        val bytes = stringOf(v).toByteArray(Charsets.UTF_8)
+    fun hash(v: Any?): String = rawHash(stringOf(v))
+
+    fun rawHash(value: String): String {
         val md = MessageDigest.getInstance("SHA-256")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+        return md.digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -49,6 +72,7 @@ object Invariants {
     fun validate(p: JSONObject): List<String> {
         val errs = mutableListOf<String>()
         if (!p.has("version") || p.getInt("version") < 0) errs.add("geçersiz sürüm")
+        if (!p.optString("id", "").matches(Regex("^[a-zA-Z0-9_-]{8,96}$"))) errs.add("geçersiz proje id")
         val assets = p.optJSONArray("assets") ?: JSONArray()
         val assetIds = HashSet<String>()
         for (i in 0 until assets.length()) {
@@ -59,14 +83,18 @@ object Invariants {
         }
         val tracks = p.optJSONArray("tracks") ?: JSONArray()
         val trackIds = HashSet<String>()
+        val clipIds = HashSet<String>()
         for (i in 0 until tracks.length()) {
             val t = tracks.optJSONObject(i) ?: continue
             val tid = t.optString("id", "")
             if (tid.isEmpty() || !trackIds.add(tid)) errs.add("tekrarlı/boş track id: $tid")
             val clips = t.optJSONArray("clips") ?: JSONArray()
-            val sorted = mutableListOf<Pair<Long, Long>>()
+            val sorted = mutableListOf<Triple<Long, Long, JSONObject>>()
             for (j in 0 until clips.length()) {
                 val c = clips.optJSONObject(j) ?: continue
+                val cid = c.optString("id", "")
+                if (cid.isEmpty() || !clipIds.add(cid)) errs.add("tekrarlı/boş clip id: $cid")
+                if (c.optDouble("opacity", 1.0) !in 0.0..1.0) errs.add("opaklık aralık dışı: $cid")
                 val start = c.optLong("timeline_start_ms", -1)
                 val dur = c.optLong("duration_ms", -1)
                 if (start < 0 || dur <= 0) errs.add("klip zamanı geçersiz: ${c.optString("id")}")
@@ -74,26 +102,25 @@ object Invariants {
                 if (aid.isNotEmpty() && !assetIds.contains(aid)) errs.add("bilinmeyen asset: $aid")
                 val srcIn = c.optLong("source_in_ms", 0)
                 val srcOut = c.optLong("source_out_ms", 0)
-                if (srcOut < srcIn) errs.add("source_out < source_in: ${c.optString("id")}")
+                if (c.has("source_out") && srcOut < srcIn) errs.add("source_out < source_in: ${c.optString("id")}")
                 val tin = c.optJSONObject("transition_in")
-                if (tin != null && tin.optLong("duration_ms", 0) > dur) errs.add("geçiş klipten uzun")
+                val tout = c.optJSONObject("transition_out")
+                if ((tin?.optLong("duration_ms", 0) ?: 0) > dur || (tout?.optLong("duration_ms", 0) ?: 0) > dur) errs.add("geçiş klipten uzun")
                 val kfs = c.optJSONArray("keyframes") ?: JSONArray()
                 for (k in 0 until kfs.length()) {
                     val kf = kfs.optJSONObject(k) ?: continue
                     val kt = kf.optLong("time_ms", -1)
                     if (kt < 0 || kt > dur) errs.add("keyframe klip dışında: ${kf.optString("property")}")
                 }
-                sorted.add(start to start + dur)
+                sorted.add(Triple(start, start + dur, c))
             }
-            // Aynı track'te çakışma yalnızca geçiş süresi kadar olabilir
-            val overlapLimit = (0 until clips.length()).mapNotNull { i ->
-                val c = clips.optJSONObject(i) ?: return@mapNotNull null
-                maxOf(c.optJSONObject("transition_in")?.optLong("duration_ms", 0) ?: 0,
-                      c.optJSONObject("transition_out")?.optLong("duration_ms", 0) ?: 0)
-            }.maxOrNull() ?: 0L
+            // Aynı track'te çakışma yalnızca komşu kliplerin geçiş süresi kadar olabilir.
             sorted.sortBy { it.first }
             for (k in 1 until sorted.size) {
-                val overlap = sorted[k - 1].second - sorted[k].first
+                val previous = sorted[k - 1]; val current = sorted[k]
+                val overlap = previous.second - current.first
+                val overlapLimit = maxOf(previous.third.optJSONObject("transition_out")?.optLong("duration_ms", 0) ?: 0,
+                    current.third.optJSONObject("transition_in")?.optLong("duration_ms", 0) ?: 0)
                 if (overlap > overlapLimit) {
                     errs.add("track $tid içinde geçiş sınırını aşan klip çakışması: ${overlap}ms")
                     break
@@ -133,7 +160,7 @@ object Templates {
 object Defaults {
     fun project(name: String = "Yeni Proje"): JSONObject = JSONObject().apply {
         put("schema_version", 1)
-        put("id", "proj_" + System.currentTimeMillis().toString(36))
+        put("id", "proj_" + java.util.UUID.randomUUID().toString().replace("-", "").take(20))
         put("name", name)
         put("version", 1)
         put("settings", JSONObject().apply {

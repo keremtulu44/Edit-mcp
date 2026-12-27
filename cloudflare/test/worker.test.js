@@ -165,3 +165,17 @@ test('template library: save from snapshot, list, load, delete and import relay'
   assert.equal(data.deleted,true);
   r=await mcp(env,'list_templates',{});assert.equal(JSON.parse((await r.json()).result.content[0].text).count,0);
 });
+
+test('user shader lab: validation guards and relay with approval payload',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'install_shader',{id:'grain_vignette',agsl:'x'.repeat(17000)});
+  assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'install_shader',{id:'grain_vignette',agsl:'uniform shader _from;'});
+  let data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'install_shader');assert.equal(data.payload.id,'grain_vignette');
+  r=await mcp(env,'install_shader',{id:'g',params:[{bad:1}],agsl:'ok'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'list_user_shaders',{});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'list_user_shaders');
+  r=await mcp(env,'remove_user_shader',{id:'user_grain_vignette'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.payload.id,'user_grain_vignette');
+});

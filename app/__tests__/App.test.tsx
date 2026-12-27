@@ -23,6 +23,8 @@ const mockEngine = {
   bridgeRequest: jest.fn(async () => JSON.stringify({ok:true})),
   applyOps: jest.fn(async () => JSON.stringify({version_after:2})),
   importTemplate: jest.fn(async () => JSON.stringify({imported:true,slots:1})),
+  installShader: jest.fn(async () => JSON.stringify({installed:true,params:0})),
+  removeUserShader: jest.fn(async () => JSON.stringify({removed:true,id:'user_x'})),
 } as any;
 const originalWebSocket=global.WebSocket,originalFetch=global.fetch;
 let sockets:any[]=[];
@@ -123,6 +125,35 @@ it('applies an imported template only after the approval card is accepted',async
   expect(mockEngine.importTemplate).toHaveBeenCalledWith(JSON.stringify(payload));
   const sent2=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"i2"')));
   expect(sent2.result.imported).toBe(true);
+  spy.mockRestore();
+  await act(async()=>{tree.unmount();});
+});
+
+it('routes shader lab installs through the approval card and removes on consent',async()=>{
+  const spy=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  await act(async()=>{sockets[0].open();});
+  const payload={id:'user_grain',agsl:'uniform shader _from; half4 main(float2 p){return _from.eval(p);}'} as Record<string,unknown>;
+  // Kurulum reddi: native çağrılmaz
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'install_shader',correlation_id:'s1',payload})});});
+  const reject=(spy.mock.calls[0]![2] as any[]).find((b:any)=>b.text==='Reddet') as any;
+  await act(async()=>{reject.onPress();});
+  const sent=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"s1"')));
+  expect(sent.result.approved).toBe(false);expect(mockEngine.installShader).not.toHaveBeenCalled();
+  // Onay: installShader string payload ile çağrılır, sonuç correlation ile döner
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'install_shader',correlation_id:'s2',payload})});});
+  const approve=(spy.mock.calls[1]![2] as any[]).find((b:any)=>b.text==='Onayla') as any;
+  await act(async()=>{approve.onPress();});
+  expect(mockEngine.installShader).toHaveBeenCalledWith(JSON.stringify(payload));
+  const sent2=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"s2"')));
+  expect(sent2.result.installed).toBe(true);
+  // Silme reddi: removeUserShader çağrılmaz
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'remove_user_shader',correlation_id:'s3',payload:{id:'user_grain'}})});});
+  const reject2=(spy.mock.calls[2]![2] as any[]).find((b:any)=>b.text==='Reddet') as any;
+  await act(async()=>{reject2.onPress();});
+  const sent3=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"s3"')));
+  expect(sent3.result.approved).toBe(false);expect(mockEngine.removeUserShader).not.toHaveBeenCalled();
   spy.mockRestore();
   await act(async()=>{tree.unmount();});
 });

@@ -1,0 +1,13 @@
+// filter_saturation — ClipMcp çekirdek filtre paketi (MIT)
+uniform shader _from;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+uniform float amount; // 0 (gri) .. 2 (aşırı doygun), 1 = dokunma
+
+half4 main(float2 _coord) {
+  half4 c = _from.eval(_coord);
+  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 col = mix(vec3(luma), c.rgb, amount);
+  return half4(clamp(col, 0.0, 1.0), c.a);
+}

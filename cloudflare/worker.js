@@ -78,8 +78,11 @@ const tools=[
   tool('load_template','Şablon projesini okur; uygulamak için import_template kullanın',{name:{type:'string'},project_id:projectProperty},['name']),
   tool('delete_template','Şablonu siler (kalıcı)',{name:{type:'string'},project_id:projectProperty},['name']),
   tool('import_template','Şablonu telefondaki projeye uygular; asset_map slot→gerçek asset_id eşlemesi ister; telefon onayı gerektirir',{project_json:{type:'string'},asset_map:{type:'object'},project_id:projectProperty},['project_json','asset_map']),
+  tool('install_shader','AI’ın yazdığı AGSL shader’ı cihaza kurar; telefon onayı ister (16 KB kaynak, kota 50, uniform↔param eşleşmesi)',{id:{type:'string'},name_tr:{type:'string'},agsl:{type:'string'},params:{type:'array',maxItems:16,items:{type:'object'}},category:{type:'string'},project_id:projectProperty},['id','agsl']),
+  tool('list_user_shaders','Kullanıcı shader’larını listeler',{project_id:projectProperty}),
+  tool('remove_user_shader','Kullanıcı shader’ını siler; telefon onayı ister',{id:{type:'string'},project_id:projectProperty},['id']),
 ];
-const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','preview_ops','request_approval','render_still','get_export_file','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project','import_template']);
+const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','preview_ops','request_approval','render_still','get_export_file','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project','import_template','install_shader','list_user_shaders','remove_user_shader']);
 const templateNameValid=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,48}$/.test(value);
 function base64Bytes(value){if(typeof value!=='string'||value.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(value))return -1;const n=value.length/4*3-(value.endsWith('==')?2:value.endsWith('=')?1:0);try{if(btoa(atob(value))!==value)return -1;}catch{return -1;}return n;}
 function validate(action,b) {
@@ -89,6 +92,9 @@ function validate(action,b) {
   if(action==='request_approval'){if(typeof b.summary_tr!=='string'||!b.summary_tr.trim()||b.summary_tr.length>1000)return 'INVALID_OP_PAYLOAD';if(b.op_types!==undefined&&(!Array.isArray(b.op_types)||b.op_types.length>12||b.op_types.some(x=>typeof x!=='string')))return 'INVALID_OP_PAYLOAD';if(b.affected_count!==undefined&&(!Number.isInteger(b.affected_count)||b.affected_count<0))return 'INVALID_OP_PAYLOAD';}
   if(action==='render_still'){if(!Number.isInteger(b.time_ms)||b.time_ms<0||b.time_ms>86400000)return 'INVALID_TIMES';if(b.width!==undefined&&(!Number.isInteger(b.width)||b.width<64||b.width>2160))return 'INVALID_SIZE';}
   if(action==='get_export_file'&&(typeof b.job_id!=='string'||!b.job_id||b.job_id.length>128))return 'INVALID_JOB';
+  if((action==='get_frames'||action==='verify_parity')&&(!Array.isArray(b.times)||b.times.length<1||b.times.length>4||b.times.some(t=>!Number.isInteger(t)||t<0)))return 'INVALID_TIMES';
+  if(action==='install_shader'){if(typeof b.id!=='string'||!b.id||b.id.length>64)return 'INVALID_SHADER';if(typeof b.agsl!=='string'||!b.agsl||b.agsl.length>16384)return 'INVALID_SHADER';if(b.params!==undefined&&(!Array.isArray(b.params)||b.params.length>16||b.params.some(x=>!x||typeof x!=='object'||typeof x.name!=='string')))return 'INVALID_SHADER';}
+  if(action==='remove_user_shader'&&(typeof b.id!=='string'||!b.id||b.id.length>64))return 'INVALID_SHADER';
   if(action==='save_template'||action==='load_template'||action==='delete_template')if(!templateNameValid(b.name))return 'INVALID_TEMPLATE_NAME';
   if(action==='import_template'){if(typeof b.project_json!=='string'||!b.project_json||b.project_json.length>524288)return 'INVALID_TEMPLATE';let tpl;try{tpl=JSON.parse(b.project_json);}catch{return 'INVALID_TEMPLATE';}if(!tpl||typeof tpl!=='object'||Array.isArray(tpl))return 'INVALID_TEMPLATE';if(!b.asset_map||typeof b.asset_map!=='object'||Array.isArray(b.asset_map))return 'INVALID_TEMPLATE';}
   if(action==='get_op_log'){if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';if(b.since_seq!==undefined&&(!Number.isInteger(b.since_seq)||b.since_seq<0))return 'INVALID_LIMIT';}

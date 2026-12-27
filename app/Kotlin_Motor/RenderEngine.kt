@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.*
 
 /**
@@ -16,7 +17,14 @@ import kotlin.math.*
  */
 class RenderEngine(private val context: Context) {
 
-    private val retrieverCache = HashMap<String, Bitmap?>()
+    private val effectRunner = EffectRunner(context, File(context.filesDir, "clipforge/usershaders"))
+
+    private val retrieverCache = object : LinkedHashMap<String, Bitmap>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>): Boolean {
+            if (size <= 12) return false
+            eldest.value.recycle(); return true
+        }
+    }
     private val demoCache = HashMap<String, Bitmap>()
 
     fun durationMs(project: JSONObject): Long {
@@ -55,12 +63,20 @@ class RenderEngine(private val context: Context) {
             for (clip in active) {
                 val local = timeMs - clip.optLong("timeline_start_ms", 0)
                 val dur = clip.optLong("duration_ms", 1)
-                val alpha = (KeyframeEvaluator.property(clip, "opacity", local,
-                    clip.optDouble("opacity", 1.0)) * 255).toInt().coerceIn(0, 255)
+                var opacity = KeyframeEvaluator.property(clip, "opacity", local, clip.optDouble("opacity", 1.0))
+                val transitionIn = clip.optJSONObject("transition_in")
+                val transitionOut = clip.optJSONObject("transition_out")
+                val inDuration = transitionIn?.optLong("duration_ms", 0) ?: 0
+                val outDuration = transitionOut?.optLong("duration_ms", 0) ?: 0
+                if (inDuration > 0 && local < inDuration) opacity *= (local.toDouble() / inDuration).coerceIn(0.0, 1.0)
+                if (outDuration > 0 && local > dur - outDuration) opacity *= ((dur - local).toDouble() / outDuration).coerceIn(0.0, 1.0)
+                val alpha = (opacity * 255).toInt().coerceIn(0, 255)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.alpha = alpha }
 
-                val bitmap = clipBitmap(clip, assets, local, width, height)
+                var bitmap = clipBitmap(clip, assets, local, width, height)
                     ?: textBitmap(clip, local, width, height)
+                // WP-6: klip efekt zinciri (clip.effects) — AGSL RuntimeShader (Android 13+)
+                bitmap = effectRunner.applyToBitmap(bitmap, clip.optJSONArray("effects"), local, clip)
 
                 if (bitmap != null) {
                     val tr = clip.optJSONObject("transform") ?: JSONObject()
@@ -80,6 +96,8 @@ class RenderEngine(private val context: Context) {
                     lc.scale(sx.toFloat(), sy.toFloat())
                     lc.drawBitmap(masked, -masked.width / 2f, -masked.height / 2f, paint)
                     lc.restore()
+                    if (masked !== bitmap) masked.recycle()
+                    if (clip.optString("kind") == "text") bitmap.recycle()
                 }
 
                 // Geçiş: çakışan klip çıkışı/ girişi progress ile karıştırılır
@@ -93,6 +111,7 @@ class RenderEngine(private val context: Context) {
             }
             applyBlend(canvas, layer, track.optString("blend_mode", "normal"),
                 (track.optDouble("opacity", 1.0) * 255).toInt().coerceIn(0, 255))
+            layer.recycle()
         }
         return out
     }
@@ -114,18 +133,25 @@ class RenderEngine(private val context: Context) {
         val asset = assets[aid] ?: return null
         val uri = asset.optString("local_uri", "")
         if (uri.startsWith("file://") || uri.startsWith("content://") || uri.startsWith("/")) {
-            val cached = retrieverCache[uri]
-            if (cached != null) return scaleTo(cached, width, height)
+            val isVideo = asset.optString("type", clip.optString("kind", "")) == "video"
+            val sourceMs = if (isVideo) KeyframeEvaluator.sourceTime(clip, local) else 0L
+            val key = "$uri:$sourceMs:${width}x$height"
+            retrieverCache[key]?.let { return it }
             try {
-                val r = MediaMetadataRetriever()
-                if (uri.startsWith("content://") || uri.startsWith("file://"))
-                    r.setDataSource(context, Uri.parse(uri)) else r.setDataSource(uri)
-                val srcMs = KeyframeEvaluator.sourceTime(clip, local)
-                val bmp = r.getFrameAtTime(srcMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                r.release()
+                val bmp = if (isVideo) {
+                    val r = MediaMetadataRetriever()
+                    try {
+                        if (uri.startsWith("content://") || uri.startsWith("file://")) r.setDataSource(context, Uri.parse(uri)) else r.setDataSource(uri)
+                        r.getFrameAtTime(sourceMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                    } finally { r.release() }
+                } else {
+                    if (uri.startsWith("content://") || uri.startsWith("file://")) context.contentResolver.openInputStream(Uri.parse(uri))?.use { BitmapFactory.decodeStream(it) }
+                    else BitmapFactory.decodeFile(uri)
+                }
                 if (bmp != null) {
                     val scaled = scaleTo(bmp, width, height)
-                    retrieverCache[uri] = scaled
+                    if (scaled !== bmp) bmp.recycle()
+                    retrieverCache[key] = scaled
                     return scaled
                 }
             } catch (_: Exception) { /* çözülemeyen medyada demo kareye düş */ }
@@ -156,8 +182,7 @@ class RenderEngine(private val context: Context) {
         p.color = Color.WHITE
         p.textSize = (w / 22).toFloat()
         p.typeface = Typeface.DEFAULT_BOLD
-        c.drawText(if (warm) "KLİP B · ${local / 1000}.${(local % 1000) / 100}s" else "KLİP A · ${local / 1000}.${(local % 1000) / 100}s",
-            w / 14f, h / 2f, p)
+        c.drawText(if (warm) "KLİP B" else "KLİP A", w / 14f, h / 2f, p)
         demoCache[key] = b
         return b
     }
@@ -232,21 +257,16 @@ class RenderEngine(private val context: Context) {
         if (content.isEmpty()) return null
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
-        val tr = clip.optJSONObject("transform") ?: JSONObject()
         val size = KeyframeEvaluator.property(clip, "text.size", local, txt.optDouble("size", 48.0))
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor(txt.optString("color", "#FFFFFF"))
             textSize = size.toFloat()
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
-            alpha = (KeyframeEvaluator.property(clip, "opacity", local, clip.optDouble("opacity", 1.0)) * 255)
-                .toInt().coerceIn(0, 255)
             isFakeBoldText = true
             setShadowLayer(6f, 0f, 2f, Color.argb(160, 0, 0, 0))
         }
-        val tx = KeyframeEvaluator.property(clip, "transform.x", local, tr.optDouble("x", 0.0))
-        val ty = KeyframeEvaluator.property(clip, "transform.y", local, tr.optDouble("y", 0.0))
-        c.drawText(content, w / 2f + tx.toFloat(), h / 2f + ty.toFloat(), p)
+        c.drawText(content, w / 2f, h / 2f, p)
         return b
     }
 
@@ -263,19 +283,25 @@ class RenderEngine(private val context: Context) {
                 else -> PorterDuffXfermode(PorterDuff.Mode.SRC_OVER)
             }
         }
-        val tmp = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val tc = Canvas(tmp)
-        tc.drawBitmap(src, 0f, 0f, null)
-        dst.drawBitmap(tmp, 0f, 0f, p)
+        dst.drawBitmap(src, 0f, 0f, p)
     }
 
-    /** Önizleme ile export karesi arasındaki sayısal fark (0..255 ortalama kanal farkı). */
+    /**
+     * Önizleme ile export karesi arasındaki sayısal fark (0..255 ortalama kanal farkı).
+     * Önizleme boyutunda (w x h) ve export boyutunda (2w x 2h) render edilip export karesi
+     * önizleme boyutuna indirgenir; böylece farklı çözünürlük yolları karşılaştırılır.
+     * Aynı boyutta iki kez render etmek yalnızca determinizmi ölçer, parity'yi değil.
+     */
     fun parityDelta(project: JSONObject, timeMs: Long, w: Int, h: Int): Double {
-        val a = renderFrame(project, timeMs, w, h)
-        val b = renderFrame(project, timeMs, w, h)
+        val preview = renderFrame(project, timeMs, w, h)
+        val exportFull = renderFrame(project, timeMs, w * 2, h * 2)
+        val exportScaled = Bitmap.createScaledBitmap(exportFull, w, h, true)
+        val a = preview
+        val b = exportScaled
         val pa = IntArray(w * h); val pb = IntArray(w * h)
         a.getPixels(pa, 0, w, 0, 0, w, h)
         b.getPixels(pb, 0, w, 0, 0, w, h)
+        if (exportScaled !== exportFull) exportFull.recycle()
         var sum = 0.0
         var n = 0
         for (i in pa.indices step 16) {
@@ -284,6 +310,7 @@ class RenderEngine(private val context: Context) {
             sum += abs((pa[i] and 0xFF) - (pb[i] and 0xFF))
             n += 3
         }
+        a.recycle(); b.recycle()
         return if (n == 0) 0.0 else sum / n
     }
 }

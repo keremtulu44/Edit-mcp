@@ -1,0 +1,33 @@
+{
+  "Fade": {"file": "shaders/Fade.agsl", "min_sdk": 33, "category": "transition", "params": []},
+  "BlockSlide": {"file": "shaders/BlockSlide.agsl", "min_sdk": 33, "category": "transition", "params": [
+    {"name": "grid", "type": "ivec2", "default": 10},
+    {"name": "direction", "type": "vec2", "default": 0},
+    {"name": "stagger", "type": "float", "min": 0, "max": 0.95, "default": 0.3},
+    {"name": "zoom", "type": "float", "min": 0, "max": 0.9, "default": 0.2},
+    {"name": "background", "type": "vec4", "default": 0}
+  ]},
+  "SlideAwayRight": {"file": "shaders/SlideAwayRight.agsl", "min_sdk": 33, "category": "transition", "params": []},
+  "DuotoneFade": {"file": "shaders/DuotoneFade.agsl", "min_sdk": 33, "category": "transition", "params": []},
+  "FadeColor": {"file": "shaders/FadeColor.agsl", "min_sdk": 33, "category": "transition", "params": []},
+  "FadeGrayscale": {"file": "shaders/FadeGrayscale.agsl", "min_sdk": 33, "category": "transition", "params": []},
+  "filter_brightnesscontrast": {"file": "shaders/catalog/filter_brightnesscontrast.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "brightness", "type": "float", "min": -0.5, "max": 0.5, "default": 0.0},
+    {"name": "contrast", "type": "float", "min": -1.0, "max": 1.0, "default": 0.15}
+  ]},
+  "filter_saturation": {"file": "shaders/catalog/filter_saturation.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "amount", "type": "float", "min": 0.0, "max": 2.0, "default": 1.25}
+  ]},
+  "filter_temperature": {"file": "shaders/catalog/filter_temperature.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "amount", "type": "float", "min": -1.0, "max": 1.0, "default": 0.2}
+  ]},
+  "filter_vignette": {"file": "shaders/catalog/filter_vignette.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "strength", "type": "float", "min": 0.0, "max": 1.0, "default": 0.5}
+  ]},
+  "filter_grain": {"file": "shaders/catalog/filter_grain.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "amount", "type": "float", "min": 0.0, "max": 1.0, "default": 0.25}
+  ]},
+  "filter_sharpen": {"file": "shaders/catalog/filter_sharpen.agsl", "min_sdk": 33, "category": "filter", "params": [
+    {"name": "amount", "type": "float", "min": 0.0, "max": 1.5, "default": 0.4}
+  ]}
+}

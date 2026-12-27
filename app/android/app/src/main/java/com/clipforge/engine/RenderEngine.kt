@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.*
 
 /**
@@ -15,6 +16,8 @@ import kotlin.math.*
  *geçişlerde kullanılır, alt sürümlerde aynı matematik Canvas ile uygulanır.
  */
 class RenderEngine(private val context: Context) {
+
+    private val effectRunner = EffectRunner(context, File(context.filesDir, "clipforge/usershaders"))
 
     private val retrieverCache = object : LinkedHashMap<String, Bitmap>(12, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>): Boolean {
@@ -70,8 +73,10 @@ class RenderEngine(private val context: Context) {
                 val alpha = (opacity * 255).toInt().coerceIn(0, 255)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.alpha = alpha }
 
-                val bitmap = clipBitmap(clip, assets, local, width, height)
+                var bitmap = clipBitmap(clip, assets, local, width, height)
                     ?: textBitmap(clip, local, width, height)
+                // WP-6: klip efekt zinciri (clip.effects) — AGSL RuntimeShader (Android 13+)
+                bitmap = effectRunner.applyToBitmap(bitmap, clip.optJSONArray("effects"), local, clip)
 
                 if (bitmap != null) {
                     val tr = clip.optJSONObject("transform") ?: JSONObject()

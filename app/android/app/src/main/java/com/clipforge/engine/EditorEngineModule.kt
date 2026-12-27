@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RuntimeShader
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
@@ -225,6 +226,9 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             "cancel_export" -> { requireAgent(); cancelExport(p.getString("job_id")) }
             "backup_project" -> backupSnapshot(p.optInt("limit", 25).coerceIn(1, 200))
             "import_template" -> { requireAgent(); importTemplateInternal(p) }
+            "install_shader" -> { requireAgent(); installShaderInternal(p) }
+            "list_user_shaders" -> listUserShadersInternal()
+            "remove_user_shader" -> { requireAgent(); removeUserShaderInternal(p.getString("id")) }
             else -> throw OpException("UNKNOWN_ACTION", "bilinmeyen köprü işlemi: $action")
         }
     }
@@ -291,7 +295,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         try {
             player.setVolume(volume.toFloat().coerceIn(0f, 2f), volume.toFloat().coerceIn(0f, 2f))
             player.prepare()
-            player.seekTo(timeMs.toLong().coerceAtLeast(0))
+            player.seekTo(timeMs.toLong().coerceAtLeast(0).toInt())
             player.start()
         } catch (e: Exception) { player.release(); throw OpException("MEDIA_ERROR", "ses başlatılamadı: ${e.message}") }
         audioPlayer = player
@@ -305,7 +309,6 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     }
 
     override fun invalidate() {
-        super.invalidate()
         audioPlayer?.release()
         audioPlayer = null
     }
@@ -533,7 +536,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val w = ((sw * scale).roundToInt() / 2 * 2).coerceAtLeast(64)
         val h = ((sh * scale).roundToInt() / 2 * 2).coerceAtLeast(64)
         val jobId = "job_" + System.currentTimeMillis()
-        val job = ExportJob(engine, exportsDir, p, w, h, cfg.optInt("fps", 24).coerceIn(1, 60)) { _, _ -> }
+        val job = ExportJob(engine, exportsDir, p, w, h, cfg.optInt("fps", 24).coerceIn(1, 60), File(rootDir, "media/files")) { _, _ -> }
         jobs[jobId] = job
         Thread(job, "clipforge-export").start()
         return JSONObject().put("job_id", jobId).put("exported_version", executor.version()).put("width", w).put("height", h)
@@ -552,6 +555,70 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod fun importTemplate(payloadJson: String, promise: Promise) = ok(promise) { importTemplateInternal(JSONObject(payloadJson)) }
+
+    private val userShadersDir = File(rootDir, "usershaders")
+
+    /** WP-7: kullanıcı shader kurulumu — derleme denemesi + uniform/param eşleşmesi + kota. */
+    @ReactMethod fun installShader(payloadJson: String, promise: Promise) = ok(promise) { installShaderInternal(JSONObject(payloadJson)) }
+
+    private fun installShaderInternal(p: JSONObject): JSONObject {
+        if (Build.VERSION.SDK_INT < 33) throw OpException("UNSUPPORTED_DEVICE", "AGSL Android 13+ gerekir")
+        val rawId = p.getString("id")
+        val id = if (rawId.startsWith("user_")) rawId else "user_" + rawId
+        if (!Regex("^[a-z0-9][a-z0-9_.-]{2,48}$").matches(id)) throw OpException("BAD_REQUEST", "geçersiz shader id: $id")
+        val source = p.getString("agsl")
+        if (source.toByteArray(Charsets.UTF_8).size > 16384) throw OpException("SHADER_TOO_LARGE", "kaynak 16 KB sınırını aşıyor")
+        try { RuntimeShader(source) } catch (e: Exception) { throw OpException("SHADER_COMPILE_ERROR", "derleme hatası: ${e.message}") }
+        val core = setOf("_from", "_to", "_resolution", "progress", "ratio")
+        val uniforms = Regex("uniform\\s+\\w+\\s+(\\w+)").findAll(source).map { it.groupValues[1] }.toMutableSet()
+        val params = p.optJSONArray("params") ?: JSONArray()
+        for (i in 0 until params.length()) {
+            val name = params.optJSONObject(i)?.optString("name") ?: continue
+            if (name !in uniforms) throw OpException("UNIFORM_MISMATCH", "param shader'da uniform değil: $name")
+            uniforms.remove(name)
+        }
+        uniforms.removeAll(core)
+        if (uniforms.isNotEmpty()) throw OpException("UNIFORM_MISMATCH", "params'ta tanımsız uniform: $uniforms")
+        userShadersDir.mkdirs()
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        if (!File(userShadersDir, "$id.agsl").exists() && idx.length() >= 50) throw OpException("SHADER_QUOTA", "kullanıcı shader kotası dolu (50)")
+        File(userShadersDir, "$id.agsl").writeText(source)
+        idx.put(id, JSONObject().put("id", id).put("name_tr", p.optString("name_tr", id))
+            .put("category", p.optString("category", "filter")).put("min_sdk", 33)
+            .put("params", params).put("installed_at", System.currentTimeMillis()))
+        indexFile.writeText(Canonical.stringOf(idx))
+        return JSONObject().put("installed", true).put("id", id).put("params", params.length())
+    }
+
+    @ReactMethod fun listUserShaders(promise: Promise) = ok(promise) { listUserShadersInternal() }
+
+    private fun listUserShadersInternal(): JSONObject {
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        val out = JSONArray()
+        val keys = ArrayList<String>()
+        val it0 = idx.keys()
+        while (it0.hasNext()) keys.add(it0.next())
+        for (k in keys.sorted()) out.put(idx.getJSONObject(k))
+        return JSONObject().put("shaders", out).put("count", out.length()).put("quota", 50)
+    }
+
+    @ReactMethod fun removeUserShader(shaderId: String, promise: Promise) = ok(promise) {
+        removeUserShaderInternal(shaderId)
+    }
+
+    private fun removeUserShaderInternal(shaderId: String): JSONObject {
+        val id = if (shaderId.startsWith("user_")) shaderId else "user_$shaderId"
+        val file = File(userShadersDir, "$id.agsl")
+        if (!file.isFile) throw OpException("NOT_FOUND", "kullanıcı shader yok: $id")
+        file.delete()
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        idx.remove(id)
+        indexFile.writeText(Canonical.stringOf(idx))
+        return JSONObject().put("removed", true).put("id", id)
+    }
 
     /** WP-5: şablonu mevcut projeye uygular; slot→gerçek asset eşlemesi doğrulanır. */
     private fun importTemplateInternal(p: JSONObject): JSONObject {
@@ -585,7 +652,8 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             .put("shader_dialect", if (Build.VERSION.SDK_INT >= 33) "AGSL" else "SkSL/Canvas")
             .put("android_sdk", Build.VERSION.SDK_INT).put("version", executor.version()).put("state_hash", executor.hash())
             .put("ms_per_frame_160x90", ms).put("ms_per_frame_480x270", ms480).put("agent_enabled", agentEnabled)
-            .put("bridge_tools", 3).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
+            .put("bridge_tools", 4).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
+            .put("user_shader_quota", 50).put("user_shader_sdk_min", 33)
             .put("media_max_bytes", MediaTransfers.MAX_BYTES).put("media_chunk_bytes", MediaTransfers.CHUNK_BYTES)
     }
 

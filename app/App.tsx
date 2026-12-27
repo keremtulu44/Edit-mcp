@@ -309,6 +309,14 @@ export default function App() {
               const approved = await askApproval({summary_tr: 'Şablon uygulama (proje değişecek)', op_types: ['import_template']});
               if (!approved) { result = {approved: false, reason: 'user_rejected'}; }
               else { result = await call('importTemplate', JSON.stringify(msg.payload || {})); }
+            } else if (msg.type === 'request' && msg.action === 'install_shader') {
+              const approved = await askApproval({summary_tr: 'Shader kurulumu: ' + (msg.payload?.id || ''), op_types: ['install_shader']});
+              if (!approved) { result = {approved: false, reason: 'user_rejected'}; }
+              else { result = await call('installShader', JSON.stringify(msg.payload || {})); }
+            } else if (msg.type === 'request' && msg.action === 'remove_user_shader') {
+              const approved = await askApproval({summary_tr: 'Shader silme: ' + (msg.payload?.id || ''), op_types: ['remove_user_shader']});
+              if (!approved) { result = {approved: false, reason: 'user_rejected'}; }
+              else { result = await call('removeUserShader', String(msg.payload?.id || '')); }
             } else if (msg.type === 'op' && needsApproval(msg.payload?.ops || []) &&
               typeof msg.payload?.approval_token !== 'string') {
               result = {error: 'APPROVAL_REQUIRED', message: 'Bu paket telefon onayı gerektirir; önce request_approval çağırın.'};

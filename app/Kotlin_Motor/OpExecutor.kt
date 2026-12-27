@@ -38,7 +38,11 @@ class OpExecutor(private val dir: File) {
     fun hash(): String = Canonical.hash(project)
 
     fun resetDemo(): JSONObject {
-        project = Defaults.demoProject()
+        val oldId = project.optString("id")
+        val next = Defaults.demoProject()
+        if (oldId.isNotEmpty()) next.put("id", oldId)
+        next.put("version", version() + 1)
+        project = next
         undoStack.clear(); redoStack.clear()
         commit(project, "insan", "demo projesi yüklendi")
         return state()
@@ -87,7 +91,9 @@ class OpExecutor(private val dir: File) {
     fun undo(): JSONObject {
         if (undoStack.isEmpty()) throw OpException("EMPTY_STACK", "geri alınacak işlem yok")
         redoStack.addLast(Canonical.stringOf(project))
-        project = JSONObject(undoStack.removeLast())
+        val next = JSONObject(undoStack.removeLast())
+        next.put("version", version() + 1)
+        project = next
         commit(project, "insan", "geri al")
         return state()
     }
@@ -95,7 +101,9 @@ class OpExecutor(private val dir: File) {
     fun redo(): JSONObject {
         if (redoStack.isEmpty()) throw OpException("EMPTY_STACK", "ileri alınacak işlem yok")
         undoStack.addLast(Canonical.stringOf(project))
-        project = JSONObject(redoStack.removeLast())
+        val next = JSONObject(redoStack.removeLast())
+        next.put("version", version() + 1)
+        project = next
         commit(project, "insan", "ileri al")
         return state()
     }
@@ -113,7 +121,7 @@ class OpExecutor(private val dir: File) {
             .put("state_hash", Canonical.hash(p))
             .put("prev_hash", lastHash)
             .put("ts", System.currentTimeMillis())
-        lastHash = Canonical.hash(Canonical.stringOf(entry))
+        lastHash = Canonical.rawHash(entry.optString("prev_hash", "genesis") + Canonical.stringOf(entry))
         entry.put("hash", lastHash)
         logFile.appendText(Canonical.stringOf(entry) + "\n")
     }
@@ -182,14 +190,38 @@ class OpExecutor(private val dir: File) {
                 val s = c.getLong("timeline_start_ms"); val d = c.getLong("duration_ms")
                 if (at <= s || at >= s + d) throw OpException("BAD_REQUEST", "bölme noktası klip dışında")
                 val right = JSONObject(Canonical.stringOf(c))
-                right.put("id", c.optString("id") + "_b")
+                c.remove("transition_out"); right.remove("transition_in")
+                // Kimlik deterministik olmalı: operasyon günlüğü replay edildiğinde (telefon/DO)
+                // aynı durum ve aynı hash üretilmelidir. Rastgele UUID bunu bozar.
+                val usedIds = HashSet<String>()
+                for (t in 0 until p.getJSONArray("tracks").length()) {
+                    val cs = p.getJSONArray("tracks").getJSONObject(t).optJSONArray("clips") ?: continue
+                    for (j in 0 until cs.length()) usedIds.add(cs.getJSONObject(j).optString("id"))
+                }
+                val base = c.optString("id") + "_b"
+                var newId = base; var n = 2
+                while (!usedIds.add(newId)) newId = base + n++
+                right.put("id", newId)
                 right.put("timeline_start_ms", at)
                 right.put("duration_ms", s + d - at)
                 right.put("source_in_ms", c.optLong("source_in_ms", 0) + (at - s))
-                right.put("keyframes", JSONArray())
+                val leftKeys = JSONArray(); val rightKeys = JSONArray()
+                val keys = c.optJSONArray("keyframes") ?: JSONArray()
+                for (i in 0 until keys.length()) {
+                    val k = keys.optJSONObject(i) ?: continue
+                    val t = k.optLong("time_ms", 0)
+                    if (t <= at - s) leftKeys.put(JSONObject(Canonical.stringOf(k)))
+                    if (t >= at - s) { val shifted = JSONObject(Canonical.stringOf(k)); shifted.put("time_ms", t - (at - s)); rightKeys.put(shifted) }
+                }
+                c.put("keyframes", leftKeys); right.put("keyframes", rightKeys)
                 c.put("duration_ms", at - s)
                 c.put("source_out_ms", c.optLong("source_in_ms", 0) + (at - s))
-                arr.put(idx + 1, right)
+                c.optJSONObject("transition_in")?.let { if (it.optLong("duration_ms", 0) > at - s) it.put("duration_ms", at - s) }
+                right.optJSONObject("transition_out")?.let { if (it.optLong("duration_ms", 0) > s + d - at) it.put("duration_ms", s + d - at) }
+                arr.put(right)
+                val sorted = (0 until arr.length()).map { arr.getJSONObject(it) }.sortedBy { it.optLong("timeline_start_ms", 0) }
+                for (i in arr.length() - 1 downTo 0) arr.remove(i)
+                sorted.forEach { arr.put(it) }
             }
             "move" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
@@ -223,7 +255,7 @@ class OpExecutor(private val dir: File) {
                 val idx = (0 until arr.length()).firstOrNull { arr.getJSONObject(it).optString("id") == op.getString("clip_id") }
                     ?: throw OpException("NOT_FOUND", "klip yok")
                 val copy = JSONObject(Canonical.stringOf(arr.getJSONObject(idx)))
-                copy.put("id", copy.optString("id") + "_copy" + System.nanoTime() % 1000)
+                copy.put("id", copy.optString("id") + "_copy_" + java.util.UUID.randomUUID().toString().replace("-", "").take(8))
                 copy.put("timeline_start_ms", copy.getLong("timeline_start_ms") + copy.getLong("duration_ms"))
                 arr.put(copy)
             }
@@ -240,7 +272,7 @@ class OpExecutor(private val dir: File) {
             "set_effect" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
                 val arr = c.getJSONArray("effects")
-                val eff = JSONObject().put("instance_id", "e_" + System.nanoTime() % 100000)
+                val eff = JSONObject().put("instance_id", "e_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
                     .put("effect_id", op.getString("effect_id"))
                     .put("params", op.optJSONObject("params") ?: JSONObject())
                     .put("scope", op.optString("scope", "clip"))
@@ -307,7 +339,7 @@ class OpExecutor(private val dir: File) {
             "add_text" -> {
                 val arr = track(p, op.optString("track_id", "track_t1")).getJSONArray("clips")
                 arr.put(JSONObject().apply {
-                    put("id", "text_" + System.nanoTime() % 100000)
+                    put("id", "text_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
                     put("kind", "text")
                     put("timeline_start_ms", op.optLong("timeline_start_ms", 0))
                     put("duration_ms", op.optLong("duration_ms", 2000))
@@ -401,6 +433,7 @@ class OpExecutor(private val dir: File) {
                 val replacement = op.getJSONObject("project")
                 val merged = JSONObject(Canonical.stringOf(replacement))
                 merged.put("version", p.getInt("version"))
+                if (p.has("id")) merged.put("id", p.getString("id"))
                 val oldKeys = ArrayList<String>()
                 val it0 = p.keys()
                 while (it0.hasNext()) oldKeys.add(it0.next())

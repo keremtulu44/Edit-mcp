@@ -10,8 +10,11 @@ Tarih: 2026-12-27 · Dal: `arena/cd76dbfd-edit-mcp` · Üst dokümanlar: `docs/a
 | WP-2 preview_ops | ✅ tamam (native + worker) | worker 16/16; cihaz render doğrulaması M6 listesinde |
 | WP-3 onay köprüsü | ✅ tamam | Jest: APPROVAL_REQUIRED koruması + kart approve/reject correlation; DO 120 sn penceresi testli |
 | WP-4 çıkış özgürlüğü | ✅ tamam (native + worker) | render_still/get_export_file/parse since_seq; cihaz doğrulaması M6 |
-| WP-8 sertleştirme | ◐ kısmi | hata kodu eşlemesi + capabilities (bridge_tools=3, agsl, device_model, ms_per_frame_480x270) tamam; rate limit WP-8.2 bekliyor |
-| WP-5..7, WP-9 | ⏳ sıradaki | şablon kütüphanesi → AGSL pişirme → shader lab → sesli export |
+| WP-5 şablon kütüphanesi | ✅ tamam | JVM TEMPLATE_IMPORT + worker şablon CRUD testleri + Jest onay akışı; commit a3bcbac |
+| WP-6 efekt pişirme | ✅ çekirdek (M3 cihaz adımı hariç) | EffectRunner (clip.effects okuma, Android 13+ AGSL) + 6 çekirdek filtre + shader_index; JVM SHADER_INDEX=OK + TYPECHECK; 501 SkSL toplu pişirme plan 6.1'de bekliyor |
+| WP-7 shader lab | ✅ tamam (canlı demo M6) | install/list/remove_user_shader (kota 50, uniform↔params, SHADER_QUOTA) + worker 3 araç + Jest onay akışı; Arena canlı demo cihaz fazında |
+| WP-8 sertleştirme | ◐ kısmi | hata kodu eşlemesi + capabilities (bridge_tools=4, agsl, device_model, user_shader_quota) tamam; rate limit WP-8.2 bekliyor |
+| WP-9 | ✅ sesli export (L2 token opsiyonel bekliyor) | AudioMixer (MediaExtractor→mono 44.1k PCM mixdown, volume keyframe) + ExportJob AAC kanalı (prime→addTrack→start sırası güvenli); TYPECHECK kanıtı; cihaz ses doğrulaması M6 |
 
 **Bu doküman ne:** Stratejik plandaki M1–M6'nın **uygulama seviyesine indirilmiş** hali. Her iş paketi (WP) için: dokunulacak dosyalar, fonksiyon imzaları, JSON şemaları, doğrulama kuralları, hata kodları, test listesi ve "bitti" kriteri. Amaç: herhangi bir oturumda (bu ajan ya da başka bir ajan) planı açıp sırayla uygulayabilmek.
 

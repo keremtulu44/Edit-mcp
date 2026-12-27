@@ -232,5 +232,27 @@ fun main() {
         Templates.importTemplate(ex.state(), template, JSONObject())
         error("UNKNOWN_ASSET_NOT_DETECTED")
     } catch (e: OpException) { check(e.code == "UNKNOWN_ASSET"); println("TEMPLATE_IMPORT=OK") }
+    // WP-6/WP-7: shader kataloğu bütünlüğü — index girdileri dosyalarıyla eşleşir, param şeması geçerli
+    val assetsDir = java.io.File("app/android/app/src/main/assets")
+    val shaderIndex = JSONObject(java.io.File(assetsDir, "catalog/shader_index.json").readText())
+    var catalogEffects = 0
+    val indexKeys = ArrayList<String>(); val kit0 = shaderIndex.keys()
+    while (kit0.hasNext()) indexKeys.add(kit0.next())
+    for (effectId in indexKeys) {
+        val entry = shaderIndex.getJSONObject(effectId)
+        check(java.io.File(assetsDir, entry.getString("file")).isFile) // kaynak dosyası mevcut
+        check(entry.getInt("min_sdk") == 33)
+        val params = entry.getJSONArray("params")
+        val source = java.io.File(assetsDir, entry.getString("file")).readText()
+        val uniforms = Regex("uniform\\s+\\w+\\s+(\\w+)").findAll(source).map { it.groupValues[1] }.toMutableSet()
+        for (i in 0 until params.length()) {
+            val param = params.getJSONObject(i)
+            check(param.getString("name") in uniforms) // params ↔ uniform eşleşmesi
+            check(param.has("type") && (param.has("default") || param.getString("type") == "float"))
+        }
+        catalogEffects++
+    }
+    check(catalogEffects == 12) // 5 geçiş + 6 çekirdek filtre + (index 12 girdi)
+    println("SHADER_INDEX=OK ($catalogEffects efekt)")
     mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }
