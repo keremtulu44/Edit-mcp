@@ -41,23 +41,31 @@ jobs:
             out('token_uzunluk=' + (token ? token.length : 0));
             out('ONCESI status: ' + await status());
             const ws = new WebSocket(url, {headers: {Authorization: 'Bearer ' + token}});
-            const timer = setTimeout(() => { out('dogru token: TIMEOUT'); finish(2); }, 25000);
+            const timer = setTimeout(() => { out('A: TIMEOUT'); finish(2); }, 25000);
             let done = false;
             function finish(code) { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch {} process.exit(code); }
             ws.on('open', async () => {
-              out('dogru token: OPEN (101)');
-              await new Promise(r => setTimeout(r, 1200));
+              out('A (yalniz Authorization): OPEN (101)');
+              await new Promise(r => setTimeout(r, 800));
               out('status: ' + await status());
-              const bad = new WebSocket(url, {headers: {Authorization: 'Bearer yanlis-token'}});
-              let bdone = false;
-              const bfin = (m, c) => { if (bdone) return; bdone = true; out(m); finish(c); };
-              bad.on('unexpected-response', (req, res) => bfin('yanlis token: HTTP ' + res.statusCode, res.statusCode === 401 ? 0 : 1));
-              bad.on('error', (e) => bfin('yanlis token: ERROR ' + e.message, 1));
-              bad.on('open', () => bfin('yanlis token: OPEN (BEKILMEDIK)', 1));
-              setTimeout(() => bfin('yanlis token: TIMEOUT', 1), 15000);
+              // RN/OkHttp gibi: Origin + okhttp User-Agent
+              const headers = {Authorization: 'Bearer ' + token, Origin: 'https://edit.keremmmtulu44.workers.dev', 'User-Agent': 'okhttp/4.12.0'};
+              const b = new WebSocket(url, {headers});
+              const bt = setTimeout(() => { out('B (Origin+okhttp): TIMEOUT'); finish(1); }, 20000);
+              b.on('open', () => { out('B (Origin+okhttp UA): OPEN (101)'); clearTimeout(bt); b.close();
+                const bad = new WebSocket(url, {headers: {Authorization: 'Bearer yanlis-token'}});
+                let bdone = false;
+                const bfin = (m, c) => { if (bdone) return; bdone = true; out(m); finish(c); };
+                bad.on('unexpected-response', (req, res) => bfin('C (yanlis token): HTTP ' + res.statusCode, res.statusCode === 401 ? 0 : 1));
+                bad.on('error', (e) => bfin('C (yanlis token): ERROR ' + e.message, 1));
+                bad.on('open', () => bfin('C (yanlis token): OPEN (BEKILMEDIK)', 1));
+                setTimeout(() => bfin('C (yanlis token): TIMEOUT', 1), 15000);
+              });
+              b.on('error', (e) => { out('B (Origin+okhttp): ERROR ' + e.message); clearTimeout(bt); finish(1); });
+              b.on('unexpected-response', (req, res) => { out('B (Origin+okhttp): HTTP ' + res.statusCode); clearTimeout(bt); finish(1); });
             });
-            ws.on('error', (e) => { out('dogru token: ERROR ' + e.message); finish(1); });
-            ws.on('unexpected-response', (req, res) => { out('dogru token: HTTP ' + res.statusCode); finish(1); });
+            ws.on('error', (e) => { out('A: ERROR ' + e.message); finish(1); });
+            ws.on('unexpected-response', (req, res) => { out('A: HTTP ' + res.statusCode); finish(1); });
           })();
           EOF
           node probe.cjs 2>&1 | tee /tmp/probe.txt
