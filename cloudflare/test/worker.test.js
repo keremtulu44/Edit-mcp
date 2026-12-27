@@ -102,3 +102,41 @@ test('backup validates hash chains and accepts valid tails',async()=>{
   const tail={prev_hash:'b'.repeat(64),seq:27,version:3};tail.hash=await digest(tail.prev_hash+JSON.stringify(tail));
   assert.equal((await call(env,'/backup','POST',backupBody(project,3,[tail]),token)).status,200);
 });
+
+test('preview_ops validates payload and relays as a request action',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,frames:[],version_dry:2});
+  let r=await mcp(env,'preview_ops',{ops:[{type:'set_opacity',track_id:'track_v1',clip_id:'clip_a',value:0.5}],times:[100,200]});
+  const data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'preview_ops');assert.equal(data.version_dry,2);
+  r=await mcp(env,'preview_ops',{ops:[],times:[100]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{foo:'bar'}],times:[100]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{type:'x'}],times:[0,1,2,3,4]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{type:'x'}],times:[100],max_size:1000});assert.equal((await r.json()).result.isError,true);
+});
+
+test('request_approval waits for the phone card with an extended timeout',async()=>{
+  const {env,phone}=environment();await connect(env);
+  let r=await mcp(env,'request_approval',{summary_tr:''});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'request_approval',{summary_tr:'ok',op_types:'delete'});assert.equal((await r.json()).result.isError,true);
+  // RELAY_TIMEOUT_MS=100 iken 200 ms sonra yanıt döner: 120 sn onay penceresi kanıtı
+  phone.handler=async msg=>{await new Promise(res=>setTimeout(res,200));return {approved:true,reason:'user_approved'};};
+  r=await mcp(env,'request_approval',{summary_tr:'100 klip silme',op_types:['delete'],affected_count:100});
+  const data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.approved,true);
+});
+
+test('render_still validates width and get_export_file relays the job id',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'render_still',{time_ms:100,width:4000});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'render_still',{time_ms:-1});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'render_still',{time_ms:1500});assert.equal(JSON.parse((await r.json()).result.content[0].text).payload.width,1280);
+  r=await mcp(env,'get_export_file',{job_id:'job_123'});assert.equal(JSON.parse((await r.json()).result.content[0].text).action,'get_export_file');
+  r=await mcp(env,'get_export_file',{job_id:''});assert.equal((await r.json()).result.isError,true);
+});
+
+test('get_op_log accepts since_seq for delta reads and health exposes tools',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'get_op_log',{since_seq:5});assert.equal(JSON.parse((await r.json()).result.content[0].text).payload.since_seq,5);
+  r=await mcp(env,'get_op_log',{since_seq:-2});assert.equal((await r.json()).result.isError,true);
+  const health=await (await call(env,'/health')).json();assert.equal(health.tools>20,true);
+});

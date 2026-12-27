@@ -48,10 +48,11 @@ class OpExecutor(private val dir: File) {
         return state()
     }
 
-    fun opLog(limit: Int = 60): JSONArray {
+    fun opLog(limit: Int = 60, sinceSeq: Long = -1): JSONArray {
         if (!logFile.exists()) return JSONArray()
-        val lines = logFile.readLines().takeLast(limit)
-        return JSONArray().apply { lines.forEach { put(JSONObject(it)) } }
+        val lines = logFile.readLines().mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+            .filter { sinceSeq < 0 || it.optLong("seq", 0) > sinceSeq }
+        return JSONArray().apply { lines.takeLast(limit).forEach { put(it) } }
     }
 
     /** Atomik paket: doğrulama hatasında hiçbir op kaydedilmez. */
@@ -224,7 +225,24 @@ class OpExecutor(private val dir: File) {
             }
             "move" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                c.put("timeline_start_ms", op.getLong("timeline_start_ms"))
+                val targetId = op.optString("target_track_id", "")
+                if (targetId.isNotEmpty() && targetId != op.getString("track_id")) {
+                    // Track'ler arası taşıma: klip nesnesi kaynak diziden hedefe taşınır, hedef sıralanır.
+                    val targetTrack = track(p, targetId)
+                    val arr = track(p, op.getString("track_id")).getJSONArray("clips")
+                    val idx = (0 until arr.length()).firstOrNull { arr.getJSONObject(it).optString("id") == op.getString("clip_id") }
+                        ?: throw OpException("NOT_FOUND", "klip yok")
+                    c.put("timeline_start_ms", op.getLong("timeline_start_ms"))
+                    arr.remove(idx)
+                    targetTrack.getJSONArray("clips").put(c)
+                    val dest = targetTrack.getJSONArray("clips")
+                    val sorted = (0 until dest.length()).mapNotNull { dest.optJSONObject(it) }
+                        .sortedBy { it.optLong("timeline_start_ms", 0) }
+                    for (i in dest.length() - 1 downTo 0) dest.remove(i)
+                    sorted.forEach { dest.put(it) }
+                } else {
+                    c.put("timeline_start_ms", op.getLong("timeline_start_ms"))
+                }
             }
             "delete" -> {
                 val arr = track(p, op.getString("track_id")).getJSONArray("clips")
@@ -274,9 +292,15 @@ class OpExecutor(private val dir: File) {
             }
             "set_transition" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val t = JSONObject().put("effect_id", op.optString("effect_id", "Fade"))
-                    .put("duration_ms", op.optLong("duration_ms", 500))
-                c.put(if (op.optString("when", "out") == "in") "transition_in" else "transition_out", t)
+                val effect = op.optString("effect_id", "Fade")
+                val key = if (op.optString("when", "out") == "in") "transition_in" else "transition_out"
+                if (effect == "none") {
+                    // Açık temizleme: alanı siler, kayıt bırakmaz.
+                    c.remove(key)
+                } else {
+                    c.put(key, JSONObject().put("effect_id", effect)
+                        .put("duration_ms", op.optLong("duration_ms", 500)))
+                }
             }
             "set_mask" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
@@ -339,6 +363,71 @@ class OpExecutor(private val dir: File) {
                 val t = c.optJSONObject("text") ?: JSONObject()
                 for (k in listOf("content", "size", "color")) if (op.has(k)) t.put(k, op.get(k))
                 c.put("text", t)
+            }
+            "set_speed" -> {
+                val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
+                val hasBase = op.has("base")
+                val hasRamp = op.has("ramp_keyframes")
+                if (!hasBase && !hasRamp) throw OpException("BAD_REQUEST", "set_speed: base veya ramp_keyframes gerekli")
+                val dur = c.optLong("duration_ms", 0)
+                val speed = c.optJSONObject("speed") ?: JSONObject().put("base", 1.0)
+                if (hasBase) {
+                    val base = op.getDouble("base")
+                    if (base <= 0) throw OpException("BAD_REQUEST", "hız pozitif olmalı")
+                    speed.put("base", base)
+                }
+                if (hasRamp) {
+                    val ramp = op.getJSONArray("ramp_keyframes")
+                    if (ramp.length() < 1) throw OpException("BAD_REQUEST", "ramp_keyframes boş olamaz")
+                    for (i in 0 until ramp.length()) {
+                        val k = ramp.optJSONObject(i) ?: throw OpException("BAD_REQUEST", "ramp keyframe geçersiz")
+                        val t = k.optLong("time_ms", -1)
+                        if (t < 0 || t > dur) throw OpException("BAD_REQUEST", "ramp keyframe klip dışında: $t")
+                        if (k.optDouble("value", 0.0) <= 0) throw OpException("BAD_REQUEST", "ramp değeri pozitif olmalı")
+                    }
+                    speed.put("ramp_keyframes", ramp)
+                }
+                c.put("speed", speed)
+            }
+            "add_marker" -> {
+                val time = op.getLong("time_ms")
+                if (time < 0) throw OpException("BAD_REQUEST", "marker zamanı negatif olamaz")
+                val label = op.optString("label", "işaret")
+                if (label.length > 80) throw OpException("BAD_REQUEST", "marker etiketi 80 karakteri aşamaz")
+                val markers = p.optJSONArray("markers") ?: JSONArray().also { p.put("markers", it) }
+                // Deterministik kimlik: replay aynı hash'i üretmelidir (UUID yasak).
+                val used = HashSet<String>()
+                for (i in 0 until markers.length()) used.add(markers.getJSONObject(i).optString("id"))
+                var seq = markers.length()
+                var id = "m_$seq"
+                while (!used.add(id)) { seq += 1; id = "m_$seq" }
+                val marker = JSONObject().put("id", id).put("time_ms", time).put("label", label)
+                if (op.has("color")) marker.put("color", op.getString("color"))
+                markers.put(marker)
+            }
+            "remove_marker" -> {
+                val id = op.getString("marker_id")
+                val markers = p.optJSONArray("markers") ?: JSONArray()
+                for (i in markers.length() - 1 downTo 0) {
+                    if (markers.getJSONObject(i).optString("id") == id) markers.remove(i)
+                }
+            }
+            "remove_asset" -> {
+                val id = op.getString("asset_id")
+                val tracks = p.optJSONArray("tracks") ?: JSONArray()
+                for (i in 0 until tracks.length()) {
+                    val clips = tracks.optJSONObject(i)?.optJSONArray("clips") ?: continue
+                    for (j in 0 until clips.length()) {
+                        val c = clips.optJSONObject(j) ?: continue
+                        if (c.optString("asset_id") == id) throw OpException("ASSET_IN_USE", "asset kullanımda: $id")
+                    }
+                }
+                val assets = p.optJSONArray("assets") ?: JSONArray()
+                var removed = false
+                for (i in assets.length() - 1 downTo 0) {
+                    if (assets.getJSONObject(i).optString("id") == id) { assets.remove(i); removed = true; break }
+                }
+                if (!removed) throw OpException("NOT_FOUND", "asset yok: $id")
             }
             "apply_project_patch" -> {
                 val replacement = op.getJSONObject("project")

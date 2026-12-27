@@ -4,7 +4,7 @@ import {
   Image as PreviewImage, StyleSheet, Text, TextInput, TouchableOpacity,
   useWindowDimensions, View,
 } from 'react-native';
-import {bridgeHeaders, bridgeSocketUrl, executeBridgeMessage, mutatesProject, normalizeBridgeUrl, validateBridgeToken} from './bridge';
+import {bridgeHeaders, bridgeSocketUrl, executeBridgeMessage, mutatesProject, needsApproval, normalizeBridgeUrl, validateBridgeToken} from './bridge';
 import Icon from './src/Icon';
 import Timeline, {SelRef} from './src/Timeline';
 import {Btn, Chip, ChipRow, Note, SectionTitle, Sheet, Slider, ToolButton, U} from './src/ui';
@@ -72,6 +72,7 @@ export default function App() {
   const [bridgeToken, setBridgeToken] = useState('');
   const [bridgeState, setBridgeState] = useState<'offline' | 'connecting' | 'online'>('offline');
   const [bridgeError, setBridgeError] = useState('');
+  const [approvalNote, setApprovalNote] = useState('');
 
   const playTimer = useRef<any>(null);
   const tickCount = useRef(0);
@@ -239,6 +240,18 @@ export default function App() {
     if (socket.current) { socket.current.onclose = null; socket.current.close(); socket.current = null; }
   }, []);
 
+  /** WP-3: yıkıcı işler için telefon onay kartı; karar correlation akışına döner. */
+  const askApproval = useCallback((payload: any): Promise<boolean> => new Promise(resolve => {
+    const summary = String(payload?.summary_tr || 'Yıkıcı işlem');
+    const types = Array.isArray(payload?.op_types) ? `\nİşlemler: ${payload.op_types.join(', ')}` : '';
+    const affected = typeof payload?.affected_count === 'number' ? `\nEtkilenen: ${payload.affected_count}` : '';
+    setApprovalNote('Onay bekleniyor: ' + summary);
+    Alert.alert('Onay Gerekli', `${summary}${types}${affected}`, [
+      {text: 'Reddet', style: 'cancel', onPress: () => { setApprovalNote('Reddedildi: ' + summary); resolve(false); }},
+      {text: 'Onayla', onPress: () => { setApprovalNote('Onaylandı: ' + summary); resolve(true); }},
+    ]);
+  }), []);
+
   const connectRef = useRef<(config: {url: string; token: string}) => void>(() => undefined);
   const connectBridge = useCallback((config: {url: string; token: string}) => {
     if (!appActive.current || manualDisconnect.current) return;
@@ -288,14 +301,22 @@ export default function App() {
           if (msg.type === 'pong') { lastPong.current = Date.now(); return; }
           if (!msg.correlation_id || !['op', 'request'].includes(msg.type)) return;
           let result: any;
-          try { result = await executeBridgeMessage(msg, call); }
+          try {
+            if (msg.type === 'request' && msg.action === 'request_approval') {
+              const approved = await askApproval(msg.payload || {});
+              result = {approved, reason: approved ? 'user_approved' : 'user_rejected'};
+            } else if (msg.type === 'op' && needsApproval(msg.payload?.ops || []) &&
+              typeof msg.payload?.approval_token !== 'string') {
+              result = {error: 'APPROVAL_REQUIRED', message: 'Bu paket telefon onayı gerektirir; önce request_approval çağırın.'};
+            } else { result = await executeBridgeMessage(msg, call); }
+          }
           catch (e: any) { result = {error: e.code || 'ENGINE_ERROR', message: e.message}; }
           if (ws.readyState === 1) ws.send(JSON.stringify({type: msg.type === 'op' ? 'op_result' : 'request_result', correlation_id: msg.correlation_id, result}));
           if (mutatesProject(msg) && !result?.error) { await refresh(); await renderPreview(playheadRef.current); }
         } catch (e: any) { setStatus(e.message); }
       };
     })().catch((e: any) => { setBridgeState('offline'); setBridgeError(e.message); setStatus(e.message); schedule(); });
-  }, [closeSocket, refresh, renderPreview]);
+  }, [closeSocket, refresh, renderPreview, askApproval]);
   connectRef.current = connectBridge;
 
   useEffect(() => {
@@ -768,6 +789,7 @@ export default function App() {
           autoCapitalize="none" autoCorrect={false} secureTextEntry placeholder="Kendi seçtiğin token" placeholderTextColor={T.faint} />
         <Text style={S.dimTxt}>Durum: {{offline: 'Çevrimdışı', connecting: 'Bağlanıyor', online: 'Çevrimiçi'}[bridgeState]} · Proje: {project?.id}</Text>
         {bridgeError ? <Text style={S.bridgeErr}>{bridgeError}</Text> : null}
+        {approvalNote ? <Text style={S.okTxt}>Onay: {approvalNote}</Text> : null}
         <Text style={S.dimTxt}>Aynı tokenı Cloudflare secret alanına ve Arena'ya güvenli biçimde ver; burada paylaşma. Uygulama ön plandayken bağlanır.</Text>
         <ChipRow>
           <Btn kind="primary" icon="wifi" label="Kaydet ve Bağlan" onPress={() => run(saveAndConnect)} />

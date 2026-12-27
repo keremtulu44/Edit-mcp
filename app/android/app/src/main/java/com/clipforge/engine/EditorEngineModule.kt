@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import kotlin.math.roundToInt
 
 class EditorEngineModule(reactContext: ReactApplicationContext) :
@@ -115,12 +116,12 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod fun getFrames(timesJson: String, maxSize: Double, promise: Promise) = ok(promise) {
-        frames(JSONArray(timesJson), maxSize, "png")
+        frames(executor.state(), executor.version(), JSONArray(timesJson), maxSize, "png")
     }
 
-    private fun frames(times: JSONArray, maxSize: Double, format: String): JSONObject {
+    private fun frames(state: JSONObject, version: Int, times: JSONArray, maxSize: Double, format: String): JSONObject {
         if (times.length() < 1 || times.length() > 4) throw OpException("INVALID_TIMES", "en fazla 4 kare")
-        val p = executor.state()
+        val p = state
         val sw = p.optJSONObject("settings")?.optInt("width", 1280) ?: 1280
         val sh = p.optJSONObject("settings")?.optInt("height", 720) ?: 720
         val cap = maxSize.coerceIn(64.0, 640.0)
@@ -137,7 +138,53 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             else frame.put("jpeg_base64", jpegBase64(bmp))
             out.put(frame); bmp.recycle()
         }
-        return JSONObject().put("version", executor.version()).put("frames", out)
+        return JSONObject().put("version", version).put("frames", out)
+    }
+
+    /** WP-2: dry-run — op paketini geçici kopyada uygular, kare JPEG döndürür; proje kaydedilmez. */
+    private fun previewOps(p: JSONObject): JSONObject {
+        val ops = p.getJSONArray("ops")
+        if (ops.length() < 1 || ops.length() > 100) throw OpException("BAD_REQUEST", "ops 1-100 arası olmalı")
+        val tmp = File(rootDir, "preview_" + System.nanoTime())
+        try {
+            tmp.mkdirs()
+            File(tmp, "project.json").writeText(Canonical.stringOf(executor.state()))
+            val preview = OpExecutor(tmp)
+            preview.applyOps(JSONObject().put("base_version", preview.version())
+                .put("source", "ajan").put("ops", ops))
+            val frames = frames(preview.state(), preview.version(), p.getJSONArray("times"),
+                p.optDouble("max_size", 480.0), "jpeg")
+            return JSONObject().put("version_dry", preview.version()).put("state_hash_dry", preview.hash())
+                .put("applied", ops.length()).put("frames", frames.getJSONArray("frames"))
+        } finally { tmp.deleteRecursively() }
+    }
+
+    /** WP-4: yüksek çözünürlüklü tek kare (kapak/thumbnail üretimi). */
+    private fun renderStill(p: JSONObject): JSONObject {
+        val t = p.getLong("time_ms")
+        val width = p.optInt("width", 1280).coerceIn(64, 2160)
+        val state = executor.state()
+        val sw = state.optJSONObject("settings")?.optInt("width", 1280) ?: 1280
+        val sh = state.optJSONObject("settings")?.optInt("height", 720) ?: 720
+        val scale = width.toDouble() / maxOf(sw, 1)
+        val h = ((sh * scale).roundToInt() / 2 * 2).coerceAtLeast(64).coerceAtMost(3840)
+        val bmp = engine.renderFrame(state, t, maxOf(64, width / 2 * 2), h)
+        try {
+            val bos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, bos)
+            return JSONObject().put("time_ms", t).put("width", bmp.width).put("height", bmp.height)
+                .put("jpeg_base64", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
+        } finally { bmp.recycle() }
+    }
+
+    /** WP-4: bitmiş export dosyasını AI'a chunked aktarma. */
+    private fun exportFile(p: JSONObject): JSONObject {
+        val job = jobs[p.getString("job_id")] ?: throw OpException("NOT_FOUND", "export işi yok: " + p.getString("job_id"))
+        if (job.state != "done") throw OpException("EXPORT_NOT_DONE", "export bitmedi: " + job.state)
+        val path = job.outputPath ?: throw OpException("EXPORT_NOT_DONE", "çıkış dosyası yok")
+        val file = File(path)
+        if (!file.isFile) throw OpException("MEDIA_UNAVAILABLE", "export dosyası bulunamadı")
+        return transfers.startDownload("export_" + p.getString("job_id"), file.name, "video/mp4") { FileInputStream(file) }
     }
 
     @ReactMethod fun verifyParity(timesJson: String, promise: Promise) = ok(promise) { parity(JSONArray(timesJson)) }
@@ -157,10 +204,13 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val p = JSONObject(payloadJson)
         when (action) {
             "get_project" -> executor.state()
-            "get_op_log" -> JSONObject().put("project_id", executor.state().getString("id")).put("op_log", executor.opLog(p.optInt("limit", 25).coerceIn(1, 200)))
+            "get_op_log" -> JSONObject().put("project_id", executor.state().getString("id")).put("op_log", executor.opLog(p.optInt("limit", 25).coerceIn(1, 200), p.optLong("since_seq", -1)))
             "get_capabilities" -> capabilities()
-            "get_frames" -> frames(p.getJSONArray("times"), p.optDouble("max_size", 480.0), p.optString("format", "jpeg"))
+            "get_frames" -> frames(executor.state(), executor.version(), p.getJSONArray("times"), p.optDouble("max_size", 480.0), p.optString("format", "jpeg"))
             "verify_parity" -> parity(p.getJSONArray("times"))
+            "preview_ops" -> previewOps(p)
+            "render_still" -> renderStill(p)
+            "get_export_file" -> exportFile(p)
             "list_media" -> listMedia()
             "get_media" -> getMedia(p)
             "get_media_chunk" -> transfers.readChunk(p.getString("transfer_id"), p.getLong("offset"), p.optInt("length", MediaTransfers.CHUNK_BYTES))
@@ -506,10 +556,14 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val t0 = SystemClock.elapsedRealtime()
         engine.renderFrame(executor.state(), 1000L, 160, 90).recycle()
         val ms = SystemClock.elapsedRealtime() - t0
+        val t1 = SystemClock.elapsedRealtime()
+        engine.renderFrame(executor.state(), 1000L, 480, 270).recycle()
+        val ms480 = SystemClock.elapsedRealtime() - t1
         return JSONObject().put("engine", "Kotlin + Skia Canvas")
             .put("shader_dialect", if (Build.VERSION.SDK_INT >= 33) "AGSL" else "SkSL/Canvas")
             .put("android_sdk", Build.VERSION.SDK_INT).put("version", executor.version()).put("state_hash", executor.hash())
-            .put("ms_per_frame_160x90", ms).put("agent_enabled", agentEnabled)
+            .put("ms_per_frame_160x90", ms).put("ms_per_frame_480x270", ms480).put("agent_enabled", agentEnabled)
+            .put("bridge_tools", 3).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
             .put("media_max_bytes", MediaTransfers.MAX_BYTES).put("media_chunk_bytes", MediaTransfers.CHUNK_BYTES)
     }
 

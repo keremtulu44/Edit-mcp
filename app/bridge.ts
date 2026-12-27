@@ -41,6 +41,16 @@ export function mutatesProject(message: any): boolean {
     ['undo', 'redo', 'finish_media_upload', 'upload_media'].includes(message.action));
 }
 
+/** WP-3: telefon onayı eşikleri — bu paketler ajan token'sız uygulanamaz. */
+export const APPROVAL_DELETE_THRESHOLD = 5;
+export const APPROVAL_REQUIRES: string[] = ['apply_project_patch'];
+
+export function needsApproval(ops: any[]): boolean {
+  if (!Array.isArray(ops)) return false;
+  const deletes = ops.filter(o => o?.type === 'delete').length;
+  return deletes > APPROVAL_DELETE_THRESHOLD || ops.some(o => APPROVAL_REQUIRES.includes(o?.type));
+}
+
 export async function executeBridgeMessage(message: any, invoke: (fn: string, ...args: any[]) => Promise<any>): Promise<any> {
   if (message?.type === 'op') return invoke('applyOps', JSON.stringify({...message.payload, source: 'ajan'}));
   if (message?.type === 'request' && typeof message.action === 'string') {

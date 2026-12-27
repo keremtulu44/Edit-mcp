@@ -7,10 +7,14 @@ async function validLog(log) {let prev=null;for(const entry of log){if(!entry||t
 export function bridgeErrorStatus(error) {
   if(error==='PHONE_DISCONNECTED') return 503;
   if(error==='PHONE_TIMEOUT') return 504;
+  if(error==='APPROVAL_TIMEOUT') return 504;
   if(error==='UNAUTHORIZED'||error==='HUMAN_TAKEOVER') return 401;
-  if(error==='NOT_FOUND'||error==='TRANSFER_NOT_FOUND'||error==='MEDIA_NOT_FOUND'||error==='DEMO_ASSET'||error==='MEDIA_UNAVAILABLE') return 404;
-  if(error==='VERSION_CONFLICT'||error==='PROJECT_MISMATCH'||error==='INVALID_HASH_CHAIN'||error==='TRANSFER_OFFSET'||error==='HASH_MISMATCH') return 409;
-  if(error==='PAYLOAD_TOO_LARGE'||error==='MEDIA_TOO_LARGE') return 413;
+  if(error==='APPROVAL_REQUIRED') return 403;
+  if(error==='NOT_FOUND'||error==='TRANSFER_NOT_FOUND'||error==='MEDIA_NOT_FOUND'||error==='DEMO_ASSET'||error==='MEDIA_UNAVAILABLE'||error==='UNKNOWN_ASSET'||error==='TEMPLATE_NOT_FOUND') return 404;
+  if(error==='VERSION_CONFLICT'||error==='PROJECT_MISMATCH'||error==='INVALID_HASH_CHAIN'||error==='TRANSFER_OFFSET'||error==='HASH_MISMATCH'||error==='ASSET_IN_USE'||error==='EXPORT_NOT_DONE') return 409;
+  if(error==='PAYLOAD_TOO_LARGE'||error==='MEDIA_TOO_LARGE'||error==='SHADER_TOO_LARGE') return 413;
+  if(error==='SHADER_QUOTA'||error==='RATE_LIMITED') return 429;
+  if(error==='UNSUPPORTED_DEVICE'||error==='UNKNOWN_ACTION') return 501;
   if(error==='TRANSFER_EXPIRED') return 410;
   return 400;
 }
@@ -45,7 +49,9 @@ export class SessionHub {
       const b=await request.json(),phone=this.phone();if(!phone)return err('PHONE_DISCONNECTED',503);
       const project=this.attachment(phone).project_id;
       if(b.project_id&&project&&b.project_id!==project)return err('PROJECT_MISMATCH',409);
-      const correlation=crypto.randomUUID(),timeout=Math.min(60000,Math.max(1000,Number(this.env.RELAY_TIMEOUT_MS)||25000));
+      const correlation=crypto.randomUUID();
+      // Onay kartı kullanıcının kararı bekler: sabit 120 sn; diğer aksiyonlar çevre değişkenine tabi.
+      const timeout=b.action==='request_approval'?120000:Math.min(60000,Math.max(1000,Number(this.env.RELAY_TIMEOUT_MS)||25000));
       const result=await new Promise(resolve=>{
         const timer=setTimeout(()=>{this.pending.delete(correlation);resolve({error:'PHONE_TIMEOUT'});},timeout);
         this.pending.set(correlation,{resolve,timer,phone});

@@ -50,7 +50,7 @@ const tools=[
   tool('list_facets','Kategori, performans ve ruh hali sayıları'),
   tool('get_bridge_status','Tek telefonun çevrimiçi durumunu ve aktif proje ID’sini getirir'),
   tool('get_project','Aktif projenin tamamını telefondan talep eder',{project_id:projectProperty}),
-  tool('get_op_log','Telefonun işlem günlüğünü getirir',{limit:{type:'integer',minimum:1,maximum:200,default:25},project_id:projectProperty}),
+  tool('get_op_log','Telefonun işlem günlüğünü getirir; since_seq ile delta okuma',{limit:{type:'integer',minimum:1,maximum:200,default:25},since_seq:{type:'integer',minimum:0},project_id:projectProperty}),
   tool('get_capabilities','Motor, sürüm, hash ve cihaz yeteneklerini getirir',{project_id:projectProperty}),
   tool('get_frames','Proje karelerini telefondan getirir; en fazla 4 kare ve 640 piksel',{times:{type:'array',items:{type:'integer',minimum:0},minItems:1,maxItems:4},max_size:{type:'integer',minimum:64,maximum:640,default:480},format:{type:'string',enum:['jpeg','png'],default:'jpeg'},project_id:projectProperty},['times']),
   tool('verify_parity','Önizleme ve export paritesini ölçer',{times:{type:'array',items:{type:'integer',minimum:0},minItems:1,maxItems:4},project_id:projectProperty},['times']),
@@ -61,7 +61,11 @@ const tools=[
   tool('upload_media_chunk','Dışarıdan gelen ham medya parçasını telefona yazar; sıralı offset kullanın',{transfer_id:transferProperty,offset:{type:'integer',minimum:0},data_base64:{type:'string'}},['transfer_id','offset','data_base64']),
   tool('finish_media_upload','Aktarımı doğrular ve medyayı uygulama içi proje alanına kaydeder',{transfer_id:transferProperty},['transfer_id']),
   tool('cancel_media_transfer','Yarım kalan veya tamamlanan geçici transferi temizler',{transfer_id:transferProperty},['transfer_id']),
-  tool('relay_ops','Telefona sürümlü op paketi gönderir; delete ve apply_project_patch için telefon onayı yoktur',{base_version:{type:'integer',minimum:0},ops:{type:'array',maxItems:100,items:{type:'object'}},summary_tr:{type:'string'},project_id:projectProperty},['base_version','ops']),
+  tool('relay_ops','Telefona sürümlü op paketi gönderir; onay eşiği aşan paketler APPROVAL_REQUIRED döner',{base_version:{type:'integer',minimum:0},ops:{type:'array',maxItems:100,items:{type:'object'}},summary_tr:{type:'string'},approval_token:{type:'string'},project_id:projectProperty},['base_version','ops']),
+  tool('preview_ops','Op paketini geçici kopyada uygular ve kare görüntülerini döndürür; proje kaydedilmez (dry-run, invariants hatası kodla döner)',{ops:{type:'array',maxItems:100,items:{type:'object'}},times:{type:'array',items:{type:'integer',minimum:0,maximum:86400000},minItems:1,maxItems:4},max_size:{type:'integer',minimum:64,maximum:640,default:480},project_id:projectProperty},['ops','times']),
+  tool('request_approval','Yıkıcı op paketi için telefon onayı ister; karar approved alanıyla döner (zaman aşımı 120 sn)',{summary_tr:{type:'string'},op_types:{type:'array',items:{type:'string'},maxItems:12},affected_count:{type:'integer',minimum:0},project_id:projectProperty},['summary_tr']),
+  tool('render_still','Projeden yüksek çözünürlüklü tek kare üretir (kapak/thumbnail)',{time_ms:{type:'integer',minimum:0,maximum:86400000},width:{type:'integer',minimum:64,maximum:2160,default:1280},project_id:projectProperty},['time_ms']),
+  tool('get_export_file','Bitmiş export MP4 transferini başlatır; get_media_chunk ile parçalanır',{job_id:{type:'string'},project_id:projectProperty},['job_id']),
   tool('undo','Son işlemi geri alır',{project_id:projectProperty}),
   tool('redo','Geri alınan işlemi yeniden uygular',{project_id:projectProperty}),
   tool('start_export','Telefonda MP4 export başlatır',{fps:{type:'integer',minimum:1,maximum:60,default:24},project_id:projectProperty}),
@@ -70,13 +74,17 @@ const tools=[
   tool('backup_project','Yalnızca açıkça çağrıldığında proje JSON ve op log yedekler; medya yedeklenmez',{limit:{type:'integer',minimum:1,maximum:200,default:25},project_id:projectProperty}),
   tool('get_backup','Açıkça alınmış proje yedeğini getirir',{version:{type:['integer','string'],default:'latest'},project_id:projectProperty}),
 ];
-const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project']);
+const actionNames=new Set(['get_project','get_op_log','get_capabilities','get_frames','verify_parity','preview_ops','request_approval','render_still','get_export_file','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','cancel_media_transfer','undo','redo','start_export','get_export_status','cancel_export','backup_project']);
 function base64Bytes(value){if(typeof value!=='string'||value.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(value))return -1;const n=value.length/4*3-(value.endsWith('==')?2:value.endsWith('=')?1:0);try{if(btoa(atob(value))!==value)return -1;}catch{return -1;}return n;}
 function validate(action,b) {
   if(b.project_id!==undefined&&!idValid(b.project_id))return 'INVALID_PROJECT_ID';
-  if(action==='relay_ops'&&(!Number.isInteger(b.base_version)||b.base_version<0||!Array.isArray(b.ops)||b.ops.length>100||b.ops.some(x=>!x||typeof x!=='object'||typeof x.type!=='string')||(b.summary_tr!==undefined&&(typeof b.summary_tr!=='string'||b.summary_tr.length>1000))))return 'INVALID_OP_PAYLOAD';
-  if(action==='get_op_log'||action==='backup_project')if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';
-  if(action==='get_frames'||action==='verify_parity')if(!Array.isArray(b.times)||b.times.length<1||b.times.length>4||b.times.some(t=>!Number.isInteger(t)||t<0||t>86400000))return 'INVALID_TIMES';
+  if(action==='relay_ops'&&(!Number.isInteger(b.base_version)||b.base_version<0||!Array.isArray(b.ops)||b.ops.length>100||b.ops.some(x=>!x||typeof x!=='object'||typeof x.type!=='string')||(b.summary_tr!==undefined&&(typeof b.summary_tr!=='string'||b.summary_tr.length>1000))||(b.approval_token!==undefined&&(typeof b.approval_token!=='string'||b.approval_token.length>128))))return 'INVALID_OP_PAYLOAD';
+  if(action==='preview_ops'){if(!Array.isArray(b.ops)||b.ops.length<1||b.ops.length>100||b.ops.some(x=>!x||typeof x!=='object'||typeof x.type!=='string'))return 'INVALID_OP_PAYLOAD';if(!Array.isArray(b.times)||b.times.length<1||b.times.length>4||b.times.some(t=>!Number.isInteger(t)||t<0||t>86400000))return 'INVALID_TIMES';if(b.max_size!==undefined&&(!Number.isInteger(b.max_size)||b.max_size<64||b.max_size>640))return 'INVALID_SIZE';}
+  if(action==='request_approval'){if(typeof b.summary_tr!=='string'||!b.summary_tr.trim()||b.summary_tr.length>1000)return 'INVALID_OP_PAYLOAD';if(b.op_types!==undefined&&(!Array.isArray(b.op_types)||b.op_types.length>12||b.op_types.some(x=>typeof x!=='string')))return 'INVALID_OP_PAYLOAD';if(b.affected_count!==undefined&&(!Number.isInteger(b.affected_count)||b.affected_count<0))return 'INVALID_OP_PAYLOAD';}
+  if(action==='render_still'){if(!Number.isInteger(b.time_ms)||b.time_ms<0||b.time_ms>86400000)return 'INVALID_TIMES';if(b.width!==undefined&&(!Number.isInteger(b.width)||b.width<64||b.width>2160))return 'INVALID_SIZE';}
+  if(action==='get_export_file'&&(typeof b.job_id!=='string'||!b.job_id||b.job_id.length>128))return 'INVALID_JOB';
+  if(action==='get_op_log'){if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';if(b.since_seq!==undefined&&(!Number.isInteger(b.since_seq)||b.since_seq<0))return 'INVALID_LIMIT';}
+  if(action==='backup_project')if(b.limit!==undefined&&(!Number.isInteger(b.limit)||b.limit<1||b.limit>200))return 'INVALID_LIMIT';
   if(action==='get_frames'||action==='get_media')if(b.max_size!==undefined&&(!Number.isInteger(b.max_size)||b.max_size<64||b.max_size>640))return 'INVALID_SIZE';
   if(action==='get_frames'&&b.format!==undefined&&!['jpeg','png'].includes(b.format))return 'INVALID_FORMAT';
   if(action==='get_media')if(typeof b.asset_id!=='string'||!b.asset_id||b.asset_id.length>128||(b.mode!==undefined&&!['preview','metadata','raw'].includes(b.mode))||(b.time_ms!==undefined&&(!Number.isInteger(b.time_ms)||b.time_ms<0)))return 'INVALID_MEDIA';
@@ -99,6 +107,8 @@ async function relayAction(request,env,action,args) {
   const b=object(args),invalid=validate(action,b);if(invalid)return err(invalid,invalid==='INVALID_SIZE'&&action==='upload_media'?413:400);
   const payload={...b};if(action==='get_op_log'||action==='backup_project')payload.limit??=25;
   if(action==='get_frames'){payload.max_size??=480;payload.format??='jpeg';}
+  if(action==='preview_ops'){payload.max_size??=480;}
+  if(action==='render_still'){payload.width??=1280;}
   if(action==='get_media'){payload.mode??='preview';payload.max_size??=480;payload.time_ms??=0;}
   if(action==='get_media_chunk')payload.length??=65536;
   if(action==='upload_media'){payload.add_to_timeline??=true;if(payload.content_base64!==undefined)payload.size_bytes=base64Bytes(payload.content_base64);}
@@ -142,7 +152,7 @@ export default {async fetch(request,env={}) {
   if(request.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
   const url=new URL(request.url),p=url.pathname;
   try{
-    if(p==='/health'&&request.method==='GET')return json({service:'clipmcp-bridge',status:'ok',version:'1.0.0',catalog:manifests.length,token_configured:configured(env),durable_object_configured:!!env.SESSION_HUB});
+    if(p==='/health'&&request.method==='GET')return json({service:'clipmcp-bridge',status:'ok',version:'1.1.0',catalog:manifests.length,tools:tools.length,token_configured:configured(env),durable_object_configured:!!env.SESSION_HUB});
     if(['/pair','/exchange','/revoke'].includes(p))return err(p==='/revoke'?'TOKEN_MANAGED_IN_DASHBOARD':'PAIRING_DISABLED',410);
     if(p==='/ws'&&request.headers.get('upgrade')?.toLowerCase()==='websocket'){
       const project=url.searchParams.get('project_id');

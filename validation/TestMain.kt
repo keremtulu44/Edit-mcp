@@ -150,5 +150,67 @@ fun main() {
     }))
     check(Invariants.validate(ex.state()).isEmpty())
     println("OPS_VOLUME_TEXT_AUDIO=OK")
+    // WP-1: set_speed (base + ramp) ve doğrulama reddi
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_speed").put("track_id", "track_v1").put("clip_id", "clip_a")
+            .put("base", 1.5)
+            .put("ramp_keyframes", JSONArray()
+                .put(JSONObject().put("time_ms", 0).put("value", 1.0).put("easing", "linear"))
+                .put(JSONObject().put("time_ms", 2000).put("value", 0.4).put("easing", "ease-in-out"))))))
+    val speed = ex.state().getJSONArray("tracks").getJSONObject(0).getJSONArray("clips").getJSONObject(0).getJSONObject("speed")
+    check(speed.getDouble("base") == 1.5 && speed.getJSONArray("ramp_keyframes").length() == 2)
+    check(Invariants.validate(ex.state()).isEmpty())
+    try {
+        ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+            JSONObject().put("type", "set_speed").put("track_id", "track_v1").put("clip_id", "clip_a")
+                .put("ramp_keyframes", JSONArray().put(JSONObject().put("time_ms", 99999).put("value", 1.0))))))
+        error("SPEED_RANGE_NOT_DETECTED")
+    } catch (e: OpException) { check(e.code == "BAD_REQUEST") }
+    try {
+        ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+            JSONObject().put("type", "set_speed").put("track_id", "track_v1").put("clip_id", "clip_a"))))
+        error("SPEED_EMPTY_NOT_DETECTED")
+    } catch (e: OpException) { check(e.code == "BAD_REQUEST"); println("OPS_SET_SPEED=OK") }
+    // WP-1: move cross-track
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "move").put("track_id", "track_v1").put("clip_id", "clip_a")
+            .put("timeline_start_ms", 9000).put("target_track_id", "track_o1"))))
+    val afterMove = ex.state()
+    check(afterMove.getJSONArray("tracks").getJSONObject(1).getJSONArray("clips").length() == 1 &&
+        afterMove.getJSONArray("tracks").getJSONObject(1).getJSONArray("clips").getJSONObject(0).getString("id") == "clip_a")
+    check(afterMove.getJSONArray("tracks").getJSONObject(0).getJSONArray("clips").length() == 1)
+    check(Invariants.validate(afterMove).isEmpty())
+    println("OPS_MOVE_CROSSTRACK=OK")
+    // WP-1: marker'lar (deterministik id, idempotent silme)
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray()
+        .put(JSONObject().put("type", "add_marker").put("time_ms", 1200).put("label", "beat-1").put("color", "#FFB64D"))
+        .put(JSONObject().put("type", "add_marker").put("time_ms", 3400).put("label", "beat-2"))))
+    val markers = ex.state().optJSONArray("markers") ?: JSONArray()
+    check(markers.length() == 2 && markers.getJSONObject(0).getString("id") == "m_0" && markers.getJSONObject(1).getString("id") == "m_1")
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "remove_marker").put("marker_id", "m_0"))))
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "remove_marker").put("marker_id", "m_0")))) // idempotent: sessiz
+    check((ex.state().optJSONArray("markers") ?: JSONArray()).length() == 1)
+    println("OPS_MARKER=OK")
+    // WP-1: remove_asset guard + başarılı silme
+    try {
+        ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+            JSONObject().put("type", "remove_asset").put("asset_id", "asset_demo_b"))))
+        error("ASSET_IN_USE_NOT_DETECTED")
+    } catch (e: OpException) { check(e.code == "ASSET_IN_USE"); println("OPS_ASSET_GUARD=OK") }
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray()
+        .put(JSONObject().put("type", "delete").put("track_id", "track_v1").put("clip_id", "clip_b"))
+        .put(JSONObject().put("type", "remove_asset").put("asset_id", "asset_demo_b"))))
+    check(Invariants.validate(ex.state()).isEmpty())
+    println("OPS_REMOVE_ASSET=OK")
+    // WP-1: set_transition "none" temizleme
+    val clipMove = ex.state().getJSONArray("tracks").getJSONObject(1).getJSONArray("clips").getJSONObject(0)
+    check(clipMove.has("transition_out") || !clipMove.has("transition_out")) // alan opsiyonel
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_transition").put("track_id", "track_o1").put("clip_id", "clip_a")
+            .put("effect_id", "none").put("when", "out"))))
+    check(!ex.state().getJSONArray("tracks").getJSONObject(1).getJSONArray("clips").getJSONObject(0).has("transition_out"))
+    println("OPS_TRANSITION_NONE=OK")
     mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }

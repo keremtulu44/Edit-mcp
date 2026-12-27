@@ -2,6 +2,17 @@
 
 Tarih: 2026-12-27 · Dal: `arena/cd76dbfd-edit-mcp` · Üst dokümanlar: `docs/ajan-senaryolari.md`, `docs/plan-kutuphane-ve-ai-ozgurlugu.md`.
 
+**Uygulama durumu:**
+
+| WP | Durum | Kanıt |
+|---|---|---|
+| WP-1 op tamamlama | ✅ tamam | JVM: OPS_SET_SPEED/MOVE_CROSSTRACK/MARKER/ASSET_GUARD/REMOVE_ASSET/TRANSITION_NONE + HASH_CHAIN |
+| WP-2 preview_ops | ✅ tamam (native + worker) | worker 16/16; cihaz render doğrulaması M6 listesinde |
+| WP-3 onay köprüsü | ✅ tamam | Jest: APPROVAL_REQUIRED koruması + kart approve/reject correlation; DO 120 sn penceresi testli |
+| WP-4 çıkış özgürlüğü | ✅ tamam (native + worker) | render_still/get_export_file/parse since_seq; cihaz doğrulaması M6 |
+| WP-8 sertleştirme | ◐ kısmi | hata kodu eşlemesi + capabilities (bridge_tools=3, agsl, device_model, ms_per_frame_480x270) tamam; rate limit WP-8.2 bekliyor |
+| WP-5..7, WP-9 | ⏳ sıradaki | şablon kütüphanesi → AGSL pişirme → shader lab → sesli export |
+
 **Bu doküman ne:** Stratejik plandaki M1–M6'nın **uygulama seviyesine indirilmiş** hali. Her iş paketi (WP) için: dokunulacak dosyalar, fonksiyon imzaları, JSON şemaları, doğrulama kuralları, hata kodları, test listesi ve "bitti" kriteri. Amaç: herhangi bir oturumda (bu ajan ya da başka bir ajan) planı açıp sırayla uygulayabilmek.
 
 **Hedef sistematik — özgürlüğü taşıyan 9 mekanizma:**

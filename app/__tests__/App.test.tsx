@@ -1,9 +1,9 @@
 import React from 'react';
-import {AppState, NativeModules, Text, TouchableOpacity} from 'react-native';
+import {Alert, AppState, NativeModules, Text, TouchableOpacity} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {afterEach, beforeEach, expect, it, jest} from '@jest/globals';
 import App, {call} from '../App';
-import {bridgeSocketUrl, executeBridgeMessage, normalizeBridgeUrl, validateBridgeToken} from '../bridge';
+import {bridgeSocketUrl, executeBridgeMessage, needsApproval, normalizeBridgeUrl, validateBridgeToken} from '../bridge';
 import {moveRange, trimRange} from '../src/Timeline';
 
 const project = {id:'proj_test',version:1,tracks:[{id:'track_v1',type:'video',blend_mode:'normal',clips:[]}],settings:{width:1280,height:720}};
@@ -61,6 +61,46 @@ it('normalizes HTTPS URLs, rejects token leakage in URLs, and builds a single-pr
   expect(()=>normalizeBridgeUrl('https://bridge.example.workers.dev?token=bad')).toThrow();
   expect(()=>validateBridgeToken('bad token')).toThrow();
   expect(bridgeSocketUrl('https://bridge.example.workers.dev','proj_test')).toBe('wss://bridge.example.workers.dev/ws?project_id=proj_test');
+});
+
+it('flags approval-threshold packages and blocks unapproved destructive ops',async()=>{
+  expect(needsApproval([{type:'delete'},{type:'delete'},{type:'delete'},{type:'delete'},{type:'delete'}])).toBe(false);
+  expect(needsApproval([{type:'delete'},{type:'delete'},{type:'delete'},{type:'delete'},{type:'delete'},{type:'delete'}])).toBe(true);
+  expect(needsApproval([{type:'apply_project_patch'}])).toBe(true);
+  expect(needsApproval([{type:'set_opacity'}])).toBe(false);
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  await act(async()=>{sockets[0].open();});
+  const ops=Array.from({length:6},(_,i)=>({type:'delete',track_id:'track_v1',clip_id:'c'+i}));
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'op',correlation_id:'x1',payload:{base_version:1,ops}})});});
+    const rejected=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"x1"')));
+  expect(rejected.result.error).toBe('APPROVAL_REQUIRED');
+  expect(mockEngine.applyOps).not.toHaveBeenCalled();
+  // approval_token ile geçer
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'op',correlation_id:'x2',payload:{base_version:1,ops,approval_token:'tok'}})});});
+  expect(mockEngine.applyOps).toHaveBeenCalled();
+  await act(async()=>{tree.unmount();});
+});
+
+it('shows an approval card for request_approval and returns the decision over correlation',async()=>{
+  const spy=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+  mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
+  let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
+  await act(async()=>{sockets[0].open();});
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'request_approval',correlation_id:'a1',payload:{summary_tr:'100 klip silme',op_types:['delete'],affected_count:100}})});});
+  expect(spy.mock.calls[0][0]).toBe('Onay Gerekli');
+  expect(spy.mock.calls[0][1]).toContain('100 klip silme');
+  const buttons=spy.mock.calls[0]![2]!;
+  await act(async()=>{(buttons.find((b:any)=>b.text==='Onayla') as any).onPress();});
+  const sent=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"a1"')));
+  expect(sent.result.approved).toBe(true);expect(sent.result.reason).toBe('user_approved');
+  await act(async()=>{sockets[0].onmessage({data:JSON.stringify({type:'request',action:'request_approval',correlation_id:'a2',payload:{summary_tr:'Şablon yükle'}})});});
+  const buttons2=spy.mock.calls[1]![2]!;
+  await act(async()=>{(buttons2.find((b:any)=>b.text==='Reddet') as any).onPress();});
+  const sent2=JSON.parse(sockets[0].sent.find((x:any)=>x.includes('"correlation_id":"a2"')));
+  expect(sent2.result.approved).toBe(false);expect(sent2.result.reason).toBe('user_rejected');
+  spy.mockRestore();
+  await act(async()=>{tree.unmount();});
 });
 
 it('timeline move and trim ranges respect neighbors and transition overlaps',()=>{
