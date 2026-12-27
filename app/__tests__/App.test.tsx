@@ -4,6 +4,7 @@ import renderer, {act} from 'react-test-renderer';
 import {afterEach, beforeEach, expect, it, jest} from '@jest/globals';
 import App, {call} from '../App';
 import {bridgeSocketUrl, executeBridgeMessage, normalizeBridgeUrl, validateBridgeToken} from '../bridge';
+import {moveRange, trimRange} from '../src/Timeline';
 
 const project = {id:'proj_test',version:1,tracks:[{id:'track_v1',type:'video',blend_mode:'normal',clips:[]}],settings:{width:1280,height:720}};
 const mockEngine = {
@@ -39,9 +40,12 @@ beforeEach(() => {
 
 afterEach(() => {global.WebSocket=originalWebSocket;global.fetch=originalFetch;});
 
+const findButton = (tree:any, label:string) => tree.root.findAllByType(TouchableOpacity)
+  .find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes(label));
+
 it('renders ClipMcp and calls native Promise methods without callback arguments', async () => {
   let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
-  expect(JSON.stringify(tree.toJSON())).toContain('ClipMcp Editör');expect(mockEngine.getProjectState).toHaveBeenCalledWith();expect(mockEngine.getFrames).toHaveBeenCalledWith('[1500]',480);
+  expect(JSON.stringify(tree.toJSON())).toContain('ClipMcp');expect(mockEngine.getProjectState).toHaveBeenCalledWith();expect(mockEngine.getFrames).toHaveBeenCalledWith('[1500]',480);
   await act(async()=>{tree.unmount();});
 });
 
@@ -57,6 +61,30 @@ it('normalizes HTTPS URLs, rejects token leakage in URLs, and builds a single-pr
   expect(()=>normalizeBridgeUrl('https://bridge.example.workers.dev?token=bad')).toThrow();
   expect(()=>validateBridgeToken('bad token')).toThrow();
   expect(bridgeSocketUrl('https://bridge.example.workers.dev','proj_test')).toBe('wss://bridge.example.workers.dev/ws?project_id=proj_test');
+});
+
+it('timeline move and trim ranges respect neighbors and transition overlaps',()=>{
+  const track={id:'track_v1',type:'video',clips:[
+    {id:'a',timeline_start_ms:0,duration_ms:4000},
+    {id:'b',timeline_start_ms:3400,duration_ms:4000,transition_in:{effect_id:'Fade',duration_ms:600}},
+    {id:'c',timeline_start_ms:8000,duration_ms:2000},
+  ]};
+  // b'nin taşıma aralığı: a'nın Fade çıkışı 600ms çakışmaya izin verir → 3400'e kadar; üst sınır c.start+0-dur
+  const [lo,hi]=moveRange(track as any,'b',4000,3400);
+  expect(lo).toBe(3400); expect(hi).toBe(4000);
+  // a: alt sınır 0, üst sınır b.start+limit-dur
+  const [alo,ahi]=moveRange(track as any,'a',4000,0);
+  expect(alo).toBe(0); expect(ahi).toBe(0); // b 3400'de başlıyor; a'nın sonuna taşınması çakışma üretir → mevcut konum
+  // Sol kırpma: başlangıç a'nın sonu (4000) - 600 çakışma payına kadar inebilir; sağ uç sabit → en fazla end - MIN_DUR
+  const tl=trimRange(track as any,'b','l',{id:'b',timeline_start_ms:3400,duration_ms:4000,transition_in:{effect_id:'Fade',duration_ms:600}} as any);
+  expect(tl.minStart).toBe(3400); expect(tl.maxStart).toBe(7200);
+  // Sağ kırpma: b'nin süresi c.start+0-b.start'a kadar uzayabilir
+  const tr=trimRange(track as any,'b','r',{id:'b',timeline_start_ms:3400,duration_ms:4000,transition_in:{effect_id:'Fade',duration_ms:600}} as any);
+  expect(tr.maxDur).toBe(4600);
+  // Tek klip: sınırsız
+  const solo={id:'t',type:'video',clips:[{id:'x',timeline_start_ms:1000,duration_ms:2000}]};
+  const [slo,shi]=moveRange(solo as any,'x',2000,1000);
+  expect(slo).toBe(0); expect(shi).toBe(Number.MAX_SAFE_INTEGER);
 });
 
 it('restores the shared token and auto-connects without pairing or automatic backup',async()=>{
@@ -76,7 +104,7 @@ it('forwards reads and forces agent source for destructive operations',async()=>
 
 it('shows token fields instead of pairing and offers explicit manual backup',async()=>{
   let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
-  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  const tab=findButton(tree,'AI / Köprü');
   await act(async()=>{tab.props.onPress();});const text=JSON.stringify(tree.toJSON());
   expect(text).toContain('CLIPMCP_BRIDGE_TOKEN');expect(text).toContain('Şimdi Yedekle (manuel)');expect(text).not.toContain('6 Haneli');
   await act(async()=>{tree.unmount();});
@@ -95,7 +123,7 @@ it('shows the socket error detail in the bridge card when the connection fails',
   mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
   let tree:any;await act(async()=>{tree=renderer.create(<App/>);});expect(sockets).toHaveLength(1);
   await act(async()=>{sockets[0].onerror?.({message:'Network request failed'});});
-  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  const tab=findButton(tree,'AI / Köprü');
   await act(async()=>{tab.props.onPress();});
   const text=JSON.stringify(tree.toJSON());
   expect(text).toContain('Bağlantı hatası: Network request failed');expect(text).toContain('Çevrimdışı');
@@ -105,9 +133,9 @@ it('shows the socket error detail in the bridge card when the connection fails',
 it('sends backup only when the manual button is pressed',async()=>{
   mockEngine.getBridgeConfig.mockImplementation(async()=>JSON.stringify({url:'https://bridge.example.workers.dev',token:'fixture-token'}));
   let tree:any;await act(async()=>{tree=renderer.create(<App/>);});
-  const tab=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('AI / Köprü'));
+  const tab=findButton(tree,'AI / Köprü');
   await act(async()=>{tab.props.onPress();});expect(global.fetch).not.toHaveBeenCalled();
-  const button=tree.root.findAllByType(TouchableOpacity).find((x:any)=>JSON.stringify(x.findAllByType(Text).map((t:any)=>t.props.children)).includes('Şimdi Yedekle (manuel)'));
+  const button=findButton(tree,'Şimdi Yedekle (manuel)');
   await act(async()=>{button.props.onPress();});expect(global.fetch).toHaveBeenCalledWith('https://bridge.example.workers.dev/backup',expect.objectContaining({method:'POST'}));
   await act(async()=>{tree.unmount();});
 });

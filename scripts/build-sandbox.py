@@ -96,7 +96,7 @@ def main():
             source=ROOT/f'app/android/app/src/main/res/mipmap-{density}'/name
             if source.exists(): shutil.copy2(source,decoded/f'res/mipmap-{density}'/name)
     shutil.copy2(ROOT/'app/build/index.android.bundle.hbc',decoded/'assets/index.android.bundle')
-    for folder in ['catalog','shaders']:
+    for folder in ['catalog','shaders','fonts']:
         dest=decoded/'assets'/folder; dest.mkdir(parents=True,exist_ok=True)
         for source in (ROOT/'app/android/app/src/main/assets'/folder).iterdir():
             if source.is_file(): shutil.copy2(source,dest/source.name)

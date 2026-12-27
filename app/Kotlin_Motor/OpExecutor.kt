@@ -298,6 +298,16 @@ class OpExecutor(private val dir: File) {
                     put("keyframes", JSONArray()); put("effects", JSONArray())
                 })
             }
+            "set_volume" -> {
+                val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
+                c.put("volume", op.getDouble("value").coerceIn(0.0, 2.0))
+            }
+            "set_text" -> {
+                val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
+                val t = c.optJSONObject("text") ?: JSONObject()
+                for (k in listOf("content", "size", "color")) if (op.has(k)) t.put(k, op.get(k))
+                c.put("text", t)
+            }
             "apply_project_patch" -> {
                 val replacement = op.getJSONObject("project")
                 val merged = JSONObject(Canonical.stringOf(replacement))

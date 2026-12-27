@@ -119,5 +119,36 @@ fun main() {
     try { media.writeChunk(gap, 2, b64.encodeToString("ab".toByteArray())); error("OFFSET_NOT_DETECTED") } catch (e: OpException) { check(e.code == "TRANSFER_OFFSET") }
     media.cancel(gap)
     println("MEDIA_TRANSFER=OK (upload, retry, hash, download, cancel)")
+    // Ses dosyaları: mp3 kabul edilir, desteklenmeyen uzantı reddedilir
+    val songData = "MUS".toByteArray()
+    val song = media.startUpload("sarki.mp3", "audio/mpeg", songData.size.toLong(), null, true)
+    val songId = song.getString("transfer_id")
+    media.writeChunk(songId, 0, b64.encodeToString(songData))
+    val songDone = media.finishUpload(songId)
+    check(songDone.file.extension == "mp3")
+    try { media.startUpload("arsiv.zip", "application/zip", 3, null, true); error("ZIP_NOT_REJECTED") }
+    catch (e: OpException) { check(e.code == "UNSUPPORTED_MEDIA"); println("AUDIO_TRANSFER=OK (mp3 kabul, zip reddi)") }
+    // Yeni op'lar: set_volume + set_text
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("source", "insan").put("ops", JSONArray().apply {
+        put(JSONObject().put("type", "set_volume").put("track_id", "track_v1").put("clip_id", "clip_a").put("value", 0.5))
+        put(JSONObject().put("type", "set_text").put("track_id", "track_t1").put("clip_id", "text_1")
+            .put("content", "Güncel Yazı").put("size", 64).put("color", "#FFD166"))
+    }))
+    val st = ex.state()
+    check(st.getJSONArray("tracks").getJSONObject(0).getJSONArray("clips").getJSONObject(0).getDouble("volume") == 0.5)
+    val txt = st.getJSONArray("tracks").getJSONObject(2).getJSONArray("clips").getJSONObject(0).getJSONObject("text")
+    check(txt.getString("content") == "Güncel Yazı" && txt.getInt("size") == 64 && txt.getString("color") == "#FFD166")
+    // Ses track'i + müzik klibi değişkenleri ihlal etmemeli
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().apply {
+        put(JSONObject().put("type", "add_track").put("track", JSONObject().put("id", "track_a1").put("type", "audio")
+            .put("order", 3).put("blend_mode", "normal").put("opacity", 1.0).put("clips", JSONArray())))
+        put(JSONObject().put("type", "add_clip").put("track_id", "track_a1").put("clip", JSONObject()
+            .put("id", "mus_1").put("kind", "audio").put("asset_id", "asset_demo_a")
+            .put("source_in_ms", 0).put("source_out_ms", 3000)
+            .put("timeline_start_ms", 0).put("duration_ms", 3000)
+            .put("opacity", 1.0).put("volume", 1.0)))
+    }))
+    check(Invariants.validate(ex.state()).isEmpty())
+    println("OPS_VOLUME_TEXT_AUDIO=OK")
     mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }

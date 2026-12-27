@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Build
@@ -32,6 +33,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     private val jobs = HashMap<String, ExportJob>()
     private var agentEnabled = true
     private var pickerPromise: Promise? = null
+    private var audioPlayer: MediaPlayer? = null
 
     init {
         java.util.Timer("clipmcp-media-cleanup", true).scheduleAtFixedRate(object : java.util.TimerTask() {
@@ -106,7 +108,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         pickerPromise = promise
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*"))
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*", "audio/*"))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             activity.startActivityForResult(intent, PICK_MEDIA)
         } catch (e: Exception) { pickerPromise = null; promise.reject("MEDIA_ERROR", e.message) }
@@ -187,6 +189,76 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         addMediaInternal(Uri.parse(uri), name)
     }
 
+    /** Varlık karesi: klip şeridi ve medya kütüphanesi thumbnail'ları. */
+    @ReactMethod fun getAssetThumbnail(assetId: String, timeMs: Double, size: Double, promise: Promise) = ok(promise) {
+        val a = asset(assetId)
+        if (a.optString("local_uri", "").startsWith("demo://")) throw OpException("DEMO_ASSET", "demo medyasının karesi yok")
+        val type = a.optString("type")
+        if (type != "video" && type != "image") throw OpException("MEDIA_NOT_SUPPORTED", "ses varlığının karesi yok")
+        val uri = assetUri(a)
+        val cap = size.coerceIn(64.0, 640.0).toInt()
+        val bmp: Bitmap = if (type == "video") {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(ctx, uri)
+                r.getFrameAtTime(timeMs.toLong() * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: throw OpException("MEDIA_UNAVAILABLE", "video karesi alınamadı")
+            } finally { r.release() }
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val sample = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / cap)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: throw OpException("MEDIA_UNAVAILABLE", "görsel açılamadı")
+        }
+        try {
+            val scale = minOf(1.0, cap.toDouble() / maxOf(bmp.width, bmp.height))
+            val w = maxOf(1, (bmp.width * scale).roundToInt()); val h = maxOf(1, (bmp.height * scale).roundToInt())
+            val scaled = if (w == bmp.width && h == bmp.height) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+            val out = JSONObject().put("asset_id", assetId).put("time_ms", timeMs.toLong())
+                .put("width", w).put("height", h).put("jpeg_base64", jpegBase64(scaled))
+            if (scaled !== bmp) scaled.recycle()
+            out
+        } finally { bmp.recycle() }
+    }
+
+    /** Müzik önizlemesi: oynatma sırasında aktif ses klibi cihazda duyulur. */
+    @ReactMethod fun previewAudio(assetId: String, timeMs: Double, volume: Double, promise: Promise) = ok(promise) {
+        val a = asset(assetId)
+        val uri = assetUri(a)
+        audioPlayer?.release()
+        audioPlayer = null
+        val player = MediaPlayer()
+        try {
+            val afd = ctx.contentResolver.openAssetFileDescriptor(uri, "r")
+                ?: throw OpException("MEDIA_UNAVAILABLE", "ses açılamadı")
+            try { player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.declaredLength) }
+            finally { afd.close() }
+        } catch (e: OpException) { player.release(); throw e }
+        catch (e: Exception) { player.release(); throw OpException("MEDIA_UNAVAILABLE", "ses okunamadı: ${e.message}") }
+        try {
+            player.setVolume(volume.toFloat().coerceIn(0f, 2f), volume.toFloat().coerceIn(0f, 2f))
+            player.prepare()
+            player.seekTo(timeMs.toLong().coerceAtLeast(0))
+            player.start()
+        } catch (e: Exception) { player.release(); throw OpException("MEDIA_ERROR", "ses başlatılamadı: ${e.message}") }
+        audioPlayer = player
+        JSONObject().put("playing", true).put("asset_id", assetId).put("time_ms", timeMs.toLong())
+    }
+
+    @ReactMethod fun stopAudioPreview(promise: Promise) = ok(promise) {
+        audioPlayer?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+        audioPlayer = null
+        JSONObject().put("playing", false)
+    }
+
+    override fun invalidate() {
+        super.invalidate()
+        audioPlayer?.release()
+        audioPlayer = null
+    }
+
     private fun displayName(uri: Uri): String {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) return it.getString(0) ?: uri.lastPathSegment ?: "medya"
@@ -197,6 +269,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     private fun inferMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "webp" -> "image/webp"; "gif" -> "image/gif"; "bmp" -> "image/bmp"
         "mp4" -> "video/mp4"; "mov" -> "video/quicktime"; "webm" -> "video/webm"; "mkv" -> "video/x-matroska"; "3gp" -> "video/3gpp"; "m4v" -> "video/x-m4v"
+        "mp3" -> "audio/mpeg"; "m4a" -> "audio/mp4"; "aac" -> "audio/aac"; "wav" -> "audio/wav"; "ogg" -> "audio/ogg"; "flac" -> "audio/flac"
         else -> "application/octet-stream"
     }
 
@@ -209,7 +282,8 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val resolved = mimeOverride ?: ctx.contentResolver.getType(uri)
         val mime = if (resolved.isNullOrEmpty() || resolved == "application/octet-stream") inferMime(name) else resolved
         val isVideo = mime.startsWith("video/")
-        if (source == "ajan" && !isVideo && !mime.startsWith("image/")) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel veya video")
+        val isAudio = mime.startsWith("audio/")
+        if (source == "ajan" && !isVideo && !isAudio && !mime.startsWith("image/")) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel, video veya ses")
         var dur = 5000L; var w = 1280; var h = 720
         if (isVideo) {
             val r = MediaMetadataRetriever()
@@ -220,6 +294,14 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
                 h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.coerceAtLeast(1) ?: 720
             } catch (e: Exception) { if (source == "ajan") throw OpException("INVALID_MEDIA", "video okunamadı") else throw e }
             finally { r.release() }
+        } else if (isAudio) {
+            val r = MediaMetadataRetriever()
+            try {
+                if (uri.scheme == "content" || uri.scheme == "file") r.setDataSource(ctx, uri) else r.setDataSource(uri.path)
+                dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(1) ?: 5000L
+            } catch (e: Exception) { if (source == "ajan") throw OpException("INVALID_MEDIA", "ses okunamadı") else throw e }
+            finally { r.release() }
+            w = 0; h = 0
         } else {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
@@ -227,26 +309,53 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             else if (source == "ajan") throw OpException("INVALID_MEDIA", "görsel okunamadı")
         }
         val assetId = "asset_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
-        val asset = JSONObject().put("id", assetId).put("type", if (isVideo) "video" else "image")
+        val assetType = if (isVideo) "video" else if (isAudio) "audio" else "image"
+        val asset = JSONObject().put("id", assetId).put("type", assetType)
             .put("local_uri", uri.toString()).put("duration_ms", dur).put("width", w).put("height", h).put("name", name)
             .put("mime_type", mime).put("size_bytes", uriSize(uri))
         val ops = JSONArray().put(JSONObject().put("type", "add_asset").put("asset", asset))
         if (addToTimeline) {
             val tracks = executor.state().getJSONArray("tracks")
-            val track = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }.firstOrNull { it.optString("type") == "video" }
-                ?: throw OpException("NOT_FOUND", "video track bulunamadı")
-            val existing = track.getJSONArray("clips")
-            var timelineStart = 0L
-            for (i in 0 until existing.length()) {
-                val c = existing.optJSONObject(i) ?: continue
-                timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+            if (isAudio) {
+                val audioTrack = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
+                    .firstOrNull { it.optString("type") == "audio" }
+                val trackId: String
+                var timelineStart = 0L
+                if (audioTrack == null) {
+                    trackId = "track_a1"
+                    ops.put(JSONObject().put("type", "add_track").put("track", JSONObject()
+                        .put("id", trackId).put("type", "audio").put("order", 3)
+                        .put("blend_mode", "normal").put("opacity", 1.0).put("clips", JSONArray())))
+                } else {
+                    trackId = audioTrack.getString("id")
+                    val existing = audioTrack.optJSONArray("clips") ?: JSONArray()
+                    for (i in 0 until existing.length()) {
+                        val c = existing.optJSONObject(i) ?: continue
+                        timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+                    }
+                }
+                val clip = JSONObject().put("id", "mus_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
+                    .put("kind", "audio").put("asset_id", assetId)
+                    .put("source_in_ms", 0).put("source_out_ms", dur)
+                    .put("timeline_start_ms", timelineStart).put("duration_ms", dur)
+                    .put("opacity", 1.0).put("volume", 1.0)
+                ops.put(JSONObject().put("type", "add_clip").put("track_id", trackId).put("clip", clip))
+            } else {
+                val track = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }.firstOrNull { it.optString("type") == "video" }
+                    ?: throw OpException("NOT_FOUND", "video track bulunamadı")
+                val existing = track.getJSONArray("clips")
+                var timelineStart = 0L
+                for (i in 0 until existing.length()) {
+                    val c = existing.optJSONObject(i) ?: continue
+                    timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+                }
+                val clip = JSONObject().put("id", "clip_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
+                    .put("kind", if (isVideo) "video" else "image").put("asset_id", assetId)
+                    .put("source_in_ms", 0).put("source_out_ms", minOf(dur, 4000L))
+                    .put("timeline_start_ms", timelineStart).put("duration_ms", minOf(dur, 4000L))
+                    .put("opacity", 1.0).put("volume", 1.0)
+                ops.put(JSONObject().put("type", "add_clip").put("track_id", track.getString("id")).put("clip", clip))
             }
-            val clip = JSONObject().put("id", "clip_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
-                .put("kind", if (isVideo) "video" else "image").put("asset_id", assetId)
-                .put("source_in_ms", 0).put("source_out_ms", minOf(dur, 4000L))
-                .put("timeline_start_ms", timelineStart).put("duration_ms", minOf(dur, 4000L))
-                .put("opacity", 1.0).put("volume", 1.0)
-            ops.put(JSONObject().put("type", "add_clip").put("track_id", track.getString("id")).put("clip", clip))
         }
         val receipt = executor.applyOps(JSONObject().put("base_version", executor.version()).put("source", source)
             .put("summary_tr", "medya eklendi: $name").put("ops", ops))
