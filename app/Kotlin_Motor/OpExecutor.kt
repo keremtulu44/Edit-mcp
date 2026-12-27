@@ -63,6 +63,14 @@ class OpExecutor(private val dir: File) {
         }
         val ops = payload.optJSONArray("ops")
             ?: throw OpException("BAD_REQUEST", "ops dizisi eksik")
+        // Rapor düzeltmesi: boş paket sürüm tüketmez, log şişirmez.
+        if (ops.length() == 0) {
+            return JSONObject()
+                .put("version_before", version()).put("version_after", version())
+                .put("before_hash", hash()).put("after_hash", hash())
+                .put("applied", 0).put("version_changed", false)
+                .put("project", state())
+        }
         val beforeHash = hash()
         val candidate = JSONObject(Canonical.stringOf(project))
         for (i in 0 until ops.length()) {
@@ -261,17 +269,27 @@ class OpExecutor(private val dir: File) {
             }
             "set_transform" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val tr = c.getJSONObject("transform")
-                for (k in tr.keys()) if (op.has(k)) tr.put(k, op.get(k))
+                val tr = c.optJSONObject("transform") ?: JSONObject().also { c.put("transform", it) }
+                // transform alanı yoksa/eksikse kanonik varsayılanlarla tohumla (rapor: "No value for transform")
+                val defaults = mapOf("x" to 0.0, "y" to 0.0, "scale_x" to 1.0, "scale_y" to 1.0, "rotation" to 0.0)
+                for ((k, v) in defaults) if (!tr.has(k)) tr.put(k, v)
+                // İki şema da kabul: düz alanlar veya iç içe transform{} (rapor: tutarsızlık giderildi)
+                val src = op.optJSONObject("transform") ?: op
+                for (k in defaults.keys) if (src.has(k) && (src.get(k) is Number || src.get(k) is Boolean)) tr.put(k, src.get(k))
             }
             "set_opacity" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                c.put("opacity", op.getDouble("value"))
+                val v = when {
+                    op.has("value") -> op.getDouble("value")
+                    op.has("opacity") -> op.getDouble("opacity")
+                    else -> throw OpException("BAD_REQUEST", "set_opacity: value (veya opacity) gerekli")
+                }
+                c.put("opacity", v.coerceIn(0.0, 1.0))
             }
             "set_blend_mode" -> track(p, op.getString("track_id")).put("blend_mode", op.getString("value"))
             "set_effect" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val arr = c.getJSONArray("effects")
+                val arr = c.optJSONArray("effects") ?: JSONArray().also { c.put("effects", it) }
                 val eff = JSONObject().put("instance_id", "e_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
                     .put("effect_id", op.getString("effect_id"))
                     .put("params", op.optJSONObject("params") ?: JSONObject())
@@ -280,7 +298,7 @@ class OpExecutor(private val dir: File) {
             }
             "set_effect_param" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val arr = c.getJSONArray("effects")
+                val arr = c.optJSONArray("effects") ?: JSONArray().also { c.put("effects", it) }
                 for (i in 0 until arr.length()) {
                     val e = arr.getJSONObject(i)
                     if (e.optString("instance_id") == op.optString("instance_id") ||
@@ -304,14 +322,19 @@ class OpExecutor(private val dir: File) {
             }
             "set_mask" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
+                // Rapor bug'ı: op'nin kendi "type"ı değil, mask_type (veya mask.type) okunur.
+                val nested = if (op.optJSONObject("mask")?.has("type") == true) op.optJSONObject("mask")!!.optString("type") else ""
+                val maskType = op.optString("mask_type", nested).ifEmpty { "none" }
+                if (maskType !in setOf("none", "ellipse", "rectangle", "rounded_rect"))
+                    throw OpException("INVALID_MASK_TYPE", "izinli mask türleri: none, ellipse, rectangle, rounded_rect")
                 c.put("mask", JSONObject()
-                    .put("type", op.optString("type", "none"))
+                    .put("type", maskType)
                     .put("feather", op.optDouble("feather", 0.0))
                     .put("invert", op.optBoolean("invert", false)))
             }
             "set_keyframe", "set_volume_keyframe" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val kfs = c.getJSONArray("keyframes")
+                val kfs = c.optJSONArray("keyframes") ?: JSONArray().also { c.put("keyframes", it) }
                 val prop = op.optString("property", if (op.optString("type") == "set_volume_keyframe") "volume" else "opacity")
                 val time = op.getLong("time_ms")
                 val value = op.get("value")
@@ -329,7 +352,7 @@ class OpExecutor(private val dir: File) {
             }
             "remove_keyframe" -> {
                 val c = clip(p, op.getString("track_id"), op.getString("clip_id"))
-                val kfs = c.getJSONArray("keyframes")
+                val kfs = c.optJSONArray("keyframes") ?: JSONArray()
                 for (i in kfs.length() - 1 downTo 0) {
                     val k = kfs.getJSONObject(i)
                     if (k.optString("property") == op.getString("property") &&
@@ -337,19 +360,34 @@ class OpExecutor(private val dir: File) {
                 }
             }
             "add_text" -> {
-                val arr = track(p, op.optString("track_id", "track_t1")).getJSONArray("clips")
+                // İki şema da kabul: düz alanlar veya iç içe clip{}; timeline_start_ms verilmezse track sonuna yerleşir.
+                val inner = op.optJSONObject("clip") ?: op
+                val trackId = inner.optString("track_id", op.optString("track_id", "track_t1")).ifEmpty { "track_t1" }
+                val arr = track(p, trackId).getJSONArray("clips")
+                val settings = p.optJSONObject("settings")
+                val h = settings?.optInt("height", 720) ?: 720
+                var start = inner.optLong("timeline_start_ms", op.optLong("timeline_start_ms", -1L))
+                if (start < 0) {
+                    var end = 0L
+                    for (i in 0 until arr.length()) {
+                        val c = arr.getJSONObject(i)
+                        end = maxOf(end, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+                    }
+                    start = end
+                }
                 arr.put(JSONObject().apply {
                     put("id", "text_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
                     put("kind", "text")
-                    put("timeline_start_ms", op.optLong("timeline_start_ms", 0))
-                    put("duration_ms", op.optLong("duration_ms", 2000))
+                    put("timeline_start_ms", start)
+                    put("duration_ms", inner.optLong("duration_ms", op.optLong("duration_ms", 2000)))
                     put("opacity", 1.0)
                     put("text", JSONObject().apply {
-                        put("content", op.optString("content", "Yeni Yazı"))
-                        put("size", op.optDouble("size", 48.0))
-                        put("color", op.optString("color", "#FFFFFF"))
+                        put("content", inner.optString("content", op.optString("content", "Yeni Yazı")))
+                        put("size", inner.optDouble("size", op.optDouble("size", 48.0)))
+                        put("color", inner.optString("color", op.optString("color", "#FFFFFF")))
                     })
-                    put("transform", JSONObject().put("x", 0).put("y", 120.0)
+                    // Güvenli alan: varsayılan y, kare yüksekliğinin %30'u (rapor: alt kenara taşma)
+                    put("transform", JSONObject().put("x", 0).put("y", h * 0.3)
                         .put("scale_x", 1.0).put("scale_y", 1.0).put("rotation", 0.0))
                     put("keyframes", JSONArray()); put("effects", JSONArray())
                 })

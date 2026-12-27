@@ -254,5 +254,48 @@ fun main() {
     }
     check(catalogEffects == 12) // 5 geçiş + 6 çekirdek filtre + (index 12 girdi)
     println("SHADER_INDEX=OK ($catalogEffects efekt)")
+    // WP-8 (cihaz raporu düzeltmeleri): boş paket sürüm tüketmez; set_mask mask_type okur/doğrular;
+    // set_opacity & set_transform takma adları; keyframe ad takma adları enterpole edilir.
+    val beforeEmpty = ex.version()
+    val emptyReceipt = ex.applyOps(JSONObject().put("base_version", beforeEmpty).put("ops", JSONArray()))
+    check(emptyReceipt.getInt("version_after") == beforeEmpty && emptyReceipt.getInt("applied") == 0)
+    check(emptyReceipt.optBoolean("version_changed", true) == false)
+    fun findClip(id: String): Pair<String, JSONObject> {
+        val tracks = ex.state().getJSONArray("tracks")
+        for (t in 0 until tracks.length()) {
+            val clips = tracks.getJSONObject(t).getJSONArray("clips")
+            for (c in 0 until clips.length()) if (clips.getJSONObject(c).optString("id") == id) return tracks.getJSONObject(t).getString("id") to clips.getJSONObject(c)
+        }
+        error("klip yok: $id")
+    }
+    val homeTrack = findClip("tpl_clip").first
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_mask").put("track_id", homeTrack).put("clip_id", "tpl_clip")
+            .put("mask_type", "ellipse").put("feather", 24.0))))
+    val maskClip = findClip("tpl_clip").second
+    check(maskClip.getJSONObject("mask").getString("type") == "ellipse") // rapor bug'ı: "set_mask" yazılmasıydı
+    try {
+        ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+            JSONObject().put("type", "set_mask").put("track_id", homeTrack).put("clip_id", "tpl_clip").put("mask_type", "star"))))
+        error("INVALID_MASK_TYPE_YOK")
+    } catch (e: OpException) { check(e.code == "INVALID_MASK_TYPE") }
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_opacity").put("track_id", homeTrack).put("clip_id", "tpl_clip").put("opacity", 0.4))))
+    check(findClip("tpl_clip").second.getDouble("opacity") == 0.4) // "value" yerine "opacity" takma adı
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_transform").put("track_id", homeTrack).put("clip_id", "tpl_clip")
+            .put("transform", JSONObject().put("scale_x", 1.5)))))
+    check(findClip("tpl_clip").second.getJSONObject("transform").getDouble("scale_x") == 1.5) // iç içe transform
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_keyframe").put("track_id", homeTrack).put("clip_id", "tpl_clip")
+            .put("property", "scale_x").put("time_ms", 0).put("value", 1.0).put("easing", "ease-in-out"))))
+    // ikinci keyframe: bitiş noktası (tpl_clip süresi 2000 ms; doğrulama klip dışını reddeder)
+    ex.applyOps(JSONObject().put("base_version", ex.version()).put("ops", JSONArray().put(
+        JSONObject().put("type", "set_keyframe").put("track_id", homeTrack).put("clip_id", "tpl_clip")
+            .put("property", "scale_x").put("time_ms", 2000).put("value", 1.4))))
+    val kbClip = findClip("tpl_clip").second
+    val mid = KeyframeEvaluator.propertyAny(kbClip, listOf("transform.scale_x", "scale_x"), 1000, 1.0)
+    check(mid > 1.05 && mid < 1.35) // Ken Burns enterpolasyonu çalışıyor (ease-in-out ortası)
+    println("RAPOR_FIXES=OK (empty ops, set_mask, aliases, keyframe alias)")
     mediaDir.deleteRecursively(); splitDir.deleteRecursively(); dir.deleteRecursively()
 }

@@ -32,11 +32,53 @@ test('health and bundled catalog are public; private routes fail closed',async()
 });
 
 test('MCP lists read, media and edit tools; catalog remains public',async()=>{
-  const {env}=environment();const init=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize'});assert.equal((await init.json()).result.serverInfo.name,'ClipMcp');
-  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'});const names=(await list.json()).result.tools.map(x=>x.name);
-  for(const name of ['get_project','get_frames','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','relay_ops','backup_project'])assert.ok(names.includes(name),name);
-  const c=await mcp(env,'search_effects',{q:'Fade'},null);assert.ok(JSON.parse((await c.json()).result.content[0].text).effects.length>0);
-  const denied=await mcp(env,'get_project',{},null);assert.equal((await denied.json()).result.isError,true);
+  const {env}=environment();const init=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize'},token);assert.equal((await init.json()).result.serverInfo.name,'ClipMcp');
+  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'},token);const names=(await list.json()).result.tools.map(x=>x.name);
+  for(const name of ['get_project','get_frames','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','relay_ops','backup_project','get_op_schema'])assert.ok(names.includes(name),name);
+  const c=await call(env,'/effects?q=Fade');assert.ok((await c.json()).effects.length>0);
+  const denied=await mcp(env,'get_project',{},null);assert.equal(denied.status,401);
+});
+
+test('POST /mcp requires Bearer for every method (report P0.1)',async()=>{
+  const {env}=environment();
+  for(const method of ['initialize','tools/list','tools/call']) {
+    const r=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method,params:method==='tools/call'?{name:'get_project',arguments:{}}:undefined});
+    assert.equal(r.status,401,method);
+  }
+  const wrong=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},'Bearer yanlis');assert.equal(wrong.status,401);
+  const ok=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},token);assert.equal(ok.status,200);
+});
+
+test('security headers on every response; CORS allowlist only (report P0.3)',async()=>{
+  const {env}=environment();
+  const health=await call(env,'/health');assert.equal(health.headers.get('x-content-type-options'),'nosniff');assert.equal(health.headers.get('x-frame-options'),'DENY');assert.equal(health.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(health.headers.get('access-control-allow-origin'),null);
+  const same=new Request('https://clipmcp.test/health',{headers:{origin:'https://clipmcp.test'}});
+  const sameRes=await worker.fetch(same,env);assert.equal(sameRes.headers.get('access-control-allow-origin'),'https://clipmcp.test');
+  const evil=await call(env,'/health','GET',undefined,undefined,{origin:'https://evil.example'});assert.equal(evil.headers.get('access-control-allow-origin'),null);
+  const listed=environment();listed.env.CORS_ORIGINS='https://panel.example';
+  const allowed=await call(listed.env,'/health','GET',undefined,undefined,{origin:'https://panel.example'});assert.equal(allowed.headers.get('access-control-allow-origin'),'https://panel.example');
+});
+
+test('catalog pagination and totals; op schema tool (report P2.13/P2.11)',async()=>{
+  const {env}=environment();
+  const page=await call(env,'/effects?limit=2&offset=2');const data=await page.json();
+  assert.equal(data.effects.length,2);assert.equal(data.total,200);assert.equal(data.offset,2);
+  const s=await mcp(env,'get_op_schema');const schema=JSON.parse((await s.json()).result.content[0].text);
+  assert.equal(schema.ops.set_mask.fields.mask_type,'string: none|ellipse|rectangle|rounded_rect');
+  assert.ok(schema.ops.set_transition.fields.effect_id.includes('none'));
+  assert.ok(schema.ops.apply_project_patch.note.includes('ONAYI'));
+  const media405=await call(env,'/media','POST',{x:1},token);assert.equal(media405.status,405);
+  const unknown=await call(env,'/relay','POST',{action:'get_backup'},token);assert.equal(unknown.status,501);assert.equal((await unknown.json()).error,'UNKNOWN_ACTION');
+});
+
+test('get_capabilities bridge_tools equals tools/list count (report #12)',async()=>{
+  const {env,phone}=environment();await connect(env);
+  phone.handler=()=>({bridge_tools:25,agsl:true});
+  const cap=await mcp(env,'get_capabilities');const data=JSON.parse((await cap.json()).result.content[0].text);
+  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'},token);
+  const count=(await list.json()).result.tools.length;
+  assert.equal(data.bridge_tools,count);assert.equal(data.mcp_tools,count);assert.equal(data.bridge_actions,25);
 });
 
 test('old pairing and revocation endpoints are retired',async()=>{

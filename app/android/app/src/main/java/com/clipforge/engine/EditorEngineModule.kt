@@ -652,7 +652,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             .put("shader_dialect", if (Build.VERSION.SDK_INT >= 33) "AGSL" else "SkSL/Canvas")
             .put("android_sdk", Build.VERSION.SDK_INT).put("version", executor.version()).put("state_hash", executor.hash())
             .put("ms_per_frame_160x90", ms).put("ms_per_frame_480x270", ms480).put("agent_enabled", agentEnabled)
-            .put("bridge_tools", 4).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
+            .put("bridge_tools", 25).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
             .put("user_shader_quota", 50).put("user_shader_sdk_min", 33)
             .put("media_max_bytes", MediaTransfers.MAX_BYTES).put("media_chunk_bytes", MediaTransfers.CHUNK_BYTES)
     }
