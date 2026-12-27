@@ -14,7 +14,7 @@ Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable 
 
 ## Android APK
 
-Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Güncel sürüm **3 / 3.0**. APK Git’e konmaz; Google Drive’a yüklenir. **v3’ten itibaren imza sertifikası yenilendi** (eski `clipforge-release.keystore` sandbox’la birlikte kayboldu; yedek Drive’da özeldir). v2 veya v1 kurulu cihazlarda güncelleme önce kaldırma ister: sertifika farklı olduğu için Android eskisinin üzerine yüklemeyi reddeder.
+Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Güncel sürüm **4 / 4.0**. APK Git’e konmaz; Google Drive’a yüklenir. **v3’ten itibaren imza sertifikası yenilendi** (eski `clipforge-release.keystore` sandbox’la birlikte kayboldu; yedek Drive’da özeldir). v4 aynı sertifikayla imzalıdır, v3 ve v4 arası güncelleme doğrudan kurulur. v2 veya v1 kurulu cihazlarda güncelleme önce kaldırma ister: sertifika farklı olduğu için Android eskisinin üzerine yüklemeyi reddeder.
 
 ### Standart Gradle kaynağı
 
@@ -39,9 +39,9 @@ Sandbox araç zinciri yalnızca erişilebilir kaynaklardan kurulur (GitHub AOSP 
 
 Kaynak ZIP bu yerel girdileri içermez: `google_drive/ClipForge.apk` ve imza anahtarı yalnızca yereldir.
 
-APK dosyası `artifacts/ClipMcp-v3.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v3.apk.sha256`. v3, yeni üretilen `imza/clipforge-release.keystore` (alias `clipmcp`) ile imzalıdır; anahtar ve parolası Git dışı `imza/` klasöründe tutulur ve kullanıcı Drive’ında özel (bağlantısız) yedeklenir. v2’den güncelleme yapılacaksa eski uygulama önce kaldırılmalıdır.
+APK dosyası `artifacts/ClipMcp-v4.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v4.apk.sha256`. v4, v3 ile aynı keystore (alias `clipmcp`) ile imzalıdır; anahtar ve parolası Git dışı `imza/` klasöründe tutulur ve kullanıcı Drive’ında özel (bağlantısız) yedeklenir.
 
-Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0fJn6ZbP5itV5ge_tGhf1OxLDY8EGWK/view), [temiz kaynak ZIP](https://drive.google.com/file/d/1t2oOFoC56gLV6sr1IxBbv2ZSmIjgkOkC/view), [doğrulama raporu](https://drive.google.com/file/d/1vfsZjnDIYPEdRlWH6q-Vr5GXn0bcsFFT/view), [GitHub sürüm notları](https://github.com/keremtulu44/Edit-mcp/releases/tag/v2.0.0). Drive bağlantıları klasör erişim izinlerini izler; GitHub release asset yüklemesi bu sandbox ağında engellendiği için dosyalar Drive’a da yüklendi.
+Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1fZGoHXMDyfy3Mt9IxL5Zs0khjbOcKa0E/view), [temiz kaynak ZIP](https://drive.google.com/file/d/1t2oOFoC56gLV6sr1IxBbv2ZSmIjgkOkC/view), [doğrulama raporu](https://drive.google.com/file/d/1WAYSS_UdCxHbuULkTtWgeObTH1B8Sx-r/view), [SHA256](https://drive.google.com/file/d/13CpJlTTMsVDQf9Xas9drzYYkpBbr9NZ1/view). Drive bağlantıları klasör erişim izinlerini izler; GitHub release asset yüklemesi bu sandbox ağında engellendiği için dosyalar Drive’a da yüklendi.
 
 ## Cloudflare
 
@@ -51,7 +51,7 @@ Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0
 - AI proje/kare/medya verisini talep üzerine alır; yıkıcı op’lar için telefon onayı yoktur. Medya telefonda kalır; önizleme varsayılan, ham dosya yalnızca açıkça istenirse geçici aktarılır. Dışarıdan gelen görsel/video proje alanına kaydedilir. Başlangıç sınırı 100 MB, parça 64 KiB. R2 yoktur.
 - Yedekleme yalnızca manuel/isteğe bağlıdır: telefon **Şimdi Yedekle (manuel)** veya MCP `backup_project`. Yalnızca proje JSON ve op log saklanır; medya saklanmaz.
 
-Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET /capabilities`, `POST /frames`, `GET /media`, `POST /media/upload`, `POST /media/upload/chunk`, `POST /media/upload/finish`, `POST /relay`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws?project_id=...`, `POST /mcp`. MCP araçları proje, kare, medya, export, yedek ve op işlemlerini kapsar; katalog 200 manifest ve 501 SkSL kaynak dosyası içerir. Altı AGSL shader Android’e gömülüdür.
+Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET /capabilities`, `POST /frames`, `GET /media`, `POST /media/upload`, `POST /media/upload/chunk`, `POST /media/upload/finish`, `POST /relay`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws?project_id=...`, `POST /mcp`. MCP araçları proje, kare, medya, export, yedek, şablon ve shader işlemlerini kapsar; katalog 200 manifest ve 501 SkSL kaynak dosyası içerir. Android 13+ cihazlarda `RuntimeShader` yolu etkindir: 5 hazır geçiş + 6 çekirdek filtre (brightness/contrast, saturation, temperature, vignette, grain, sharpen) APK’ya gömülüdür; kullanıcı shader laboratuvarı (kota 50, onay kartı zorunlu) ve şablon kütüphanesi (`save/list/load/delete_template` + `import_template`) sürüm 4 ile birlikte gelir. MP4 export, ses kliplerini AAC olarak mux eder (WP-9).
 
 ## Değişiklikler ve sınırlar
 
