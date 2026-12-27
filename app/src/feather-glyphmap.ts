@@ -1,5 +1,6 @@
 // Feather icon glyph map (MIT) — react-native-vector-icons 10.2.0 Feather.json üzerinden üretildi.
-// Yeniden üretim: node scripts/generate-glyphmap.mjs
+// NOT: Bu klasörde .json ikizini bırakma — Metro çözümlemesi json'u ts'den önce alır ve
+// adlandırılmış import bozulur (v4 cihaz çökmesinin nedeni; __tests__/noSourceCollisions.test.js guard'ı var).
 export const FEATHER_GLYPHS = {
   'activity': 61696,
   'airplay': 61697,
