@@ -1,6 +1,6 @@
 # ClipMcp
 
-Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable Objects üzerinde REST/MCP köprüsü. Görünen uygulama adı **ClipMcp**, Android paket kimliği **`com.clipforge`**. Bu proje Capacitor değil; Borsam yalnızca APK üretim süreci için teknik referanstı, uygulama kimliği olarak kullanılmadı.
+Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable Objects üzerinde REST/MCP köprüsü. Görünen uygulama adı **ClipMcp**, Android paket kimliği **`com.clipforge`**. Bu proje Capacitor kullanmaz.
 
 ## Hızlı başlangıç
 

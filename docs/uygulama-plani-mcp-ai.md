@@ -46,7 +46,7 @@ Tarih: 2026-12-27 · Dal: `arena/cd76dbfd-edit-mcp` · Üst dokümanlar: `docs/a
 
 ## 1. WP-1 — Op setini tamamlama (M1)
 
-**Dosyalar:** `app/android/.../engine/OpExecutor.kt` **ve** `app/Kotlin_Motor/OpExecutor.kt` (her değişiklik ikisine), `validation/TestMain.kt`.
+**Dosyalar:** `app/android/app/src/main/java/com/clipforge/engine/OpExecutor.kt`, `validation/TestMain.kt`.
 
 **1.1 `set_speed`**
 ```json
