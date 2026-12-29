@@ -168,8 +168,8 @@ class MediaTransfers(private val root: File, private val now: () -> Long = Syste
         val inferred = MIME_BY_EXT[ext]
         val supplied = provided?.lowercase()?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
         if (supplied == "image/jpg") return "image/jpeg"
-        if (supplied == "application/octet-stream" || supplied == null) return inferred ?: throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel veya video")
-        if (supplied !in EXT_BY_MIME) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel veya video")
+        if (supplied == "application/octet-stream" || supplied == null) return inferred ?: throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel, video veya ses")
+        if (supplied !in EXT_BY_MIME) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel, video veya ses")
         return supplied
     }
 
@@ -181,7 +181,7 @@ class MediaTransfers(private val root: File, private val now: () -> Long = Syste
         const val MAX_BYTES = 104857600L
         private const val TTL_MS = 15 * 60 * 1000L
         private const val MAX_ACTIVE = 4
-        private val EXT_BY_MIME = mapOf("image/jpeg" to "jpg", "image/png" to "png", "image/webp" to "webp", "image/gif" to "gif", "image/bmp" to "bmp", "video/mp4" to "mp4", "video/quicktime" to "mov", "video/webm" to "webm", "video/x-matroska" to "mkv", "video/3gpp" to "3gp", "video/x-m4v" to "m4v")
-        private val MIME_BY_EXT = mapOf("jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp", "gif" to "image/gif", "bmp" to "image/bmp", "mp4" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska", "3gp" to "video/3gpp", "m4v" to "video/x-m4v")
+        private val EXT_BY_MIME = mapOf("image/jpeg" to "jpg", "image/png" to "png", "image/webp" to "webp", "image/gif" to "gif", "image/bmp" to "bmp", "video/mp4" to "mp4", "video/quicktime" to "mov", "video/webm" to "webm", "video/x-matroska" to "mkv", "video/3gpp" to "3gp", "video/x-m4v" to "m4v", "audio/mpeg" to "mp3", "audio/mp4" to "m4a", "audio/aac" to "aac", "audio/wav" to "wav", "audio/x-wav" to "wav", "audio/ogg" to "ogg", "audio/flac" to "flac")
+        private val MIME_BY_EXT = mapOf("jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "webp" to "image/webp", "gif" to "image/gif", "bmp" to "image/bmp", "mp4" to "video/mp4", "mov" to "video/quicktime", "webm" to "video/webm", "mkv" to "video/x-matroska", "3gp" to "video/3gpp", "m4v" to "video/x-m4v", "mp3" to "audio/mpeg", "m4a" to "audio/mp4", "aac" to "audio/aac", "wav" to "audio/wav", "ogg" to "audio/ogg", "flac" to "audio/flac")
     }
 }

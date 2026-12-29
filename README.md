@@ -1,70 +1,98 @@
 # ClipMcp
 
-Android için React Native/Kotlin video editörü; Cloudflare Workers + Durable Objects üzerinde REST/MCP köprüsü. Görünen uygulama adı **ClipMcp**, Android paket kimliği **`com.clipforge`**. Bu proje Capacitor değil; Borsam yalnızca APK üretim süreci için teknik referanstı, uygulama kimliği olarak kullanılmadı.
+Android için React Native + Kotlin video editörü. Telefon, yapay zekâ ajanlarıyla bir Cloudflare Worker üzerinden bağlanır (REST/MCP köprüsü).
 
-## Hızlı başlangıç
+- Görünen uygulama adı: **ClipMcp**
+- Android paket kimliği: **`com.clipforge`** (bilerek değiştirilmedi: paket adı değişince mevcut kurulumlar güncellenemez; veri klasörü de aynı nedenle `clipforge`)
 
-- Node.js 20+ (test edilen: 22), npm 10+, Git. Android için JDK 17/21 ve Android SDK gerekir; kaynak projesi Gradle 8.10.2 / AGP 8.6.0, Kotlin 1.9.25, React Native 0.76.9 ve Hermes kullanır. APK sandbox derlemesinde JDK 17, Android build-tools 34 ve platform 34 kullanıldı. Gradle 9.8.2, bu AGP/RN sürümleriyle uyumluluğu doğrulanmadan zorlanmadı.
-- `npm ci && npm run setup` — kök, mobil ve Cloudflare kilit dosyalarını kurar.
-- `npm --prefix app run typecheck && npm test` — TypeScript, mobil Jest ve Cloudflare Worker testleri.
-- `npm run test:kotlin` — JVM üzerinde model, op, undo/redo, hash zinciri ve split testleri. JDK, Gradle 8.10.2 ve `org.json:json:20240303` JAR gerekir; `JAVA_HOME`, `GRADLE_HOME`, `JSON_JAR` ortam değişkenleriyle yol verilebilir.
-- `npm run build` — Metro/Hermes çıktısı ve Cloudflare Wrangler dry-run. `app/build/` ve `cloudflare/build/` Git dışıdır. Yalnızca Cloudflare Worker hattı için `npm run build:worker`; Git bağlantılı deploy için `npm run deploy:worker`.
-- `npm run dev` — Worker önizlemesi: `http://localhost:8787`; sunucu `0.0.0.0` üzerinde dinler. Arena canlı önizlemesi bu portu proxy eder. Android cihazda kendi cihazının localhost’una bağlanmayın; gerçek HTTPS Worker adresini girin.
-- `npm run archive` — son commit’ten temiz kaynak ZIP üretir: `artifacts/ClipMcp-kaynak.zip`. İmza, şifre, APK, bağımlılıklar, web derleme çıktıları ve örnek doğrulama çıktıları hariçtir. Uygulama ikonu ve Android/iOS kaynak ikonları dahil edilir; `cloudflare/public/catalog/` ise derlemede yeniden üretilir.
+## Mimari
 
-## Android APK
+| Katman | Konum | Görev |
+|---|---|---|
+| Kabuk (UI) | `app/App.tsx` | Durum, oynatma, zaman çizelgesi, panel yönetimi |
+| Paneller | `app/src/sheets/*.tsx` | Düzenle, Medya, Ses, Yazı, Geçiş, Efekt, Export, AI/Köprü |
+| Köprü | `app/src/useBridge.ts` | WebSocket, yeniden bağlanma, onay kartları, manuel yedek |
+| Yerel çağrılar | `app/src/engine.ts` | `NativeModules.EditorEngine` sarmalayıcısı, ortak op yardımcıları |
+| Bileşenler | `app/src/ui.tsx`, `Timeline.tsx`, `Icon.tsx`, `theme.ts`, `styles.ts` | Ortak UI |
+| Motor (tek kaynak) | `app/android/app/src/main/java/com/clipforge/engine/` | Kotlin: model, op'lar, render, export, ses karışımı |
+| Worker | `cloudflare/` | Durable Object, REST/MCP uç noktaları, yedek |
 
-Android 8.0+ (`minSdk 26`), `arm64-v8a`; paket `com.clipforge`. Güncel sürüm **3 / 3.0**. APK Git’e konmaz; Google Drive’a yüklenir. **v3’ten itibaren imza sertifikası yenilendi** (eski `clipforge-release.keystore` sandbox’la birlikte kayboldu; yedek Drive’da özeldir). v2 veya v1 kurulu cihazlarda güncelleme önce kaldırma ister: sertifika farklı olduğu için Android eskisinin üzerine yüklemeyi reddeder.
+Motor kodu yalnızca bir yerde tutulur. Eski, elle senkronize edilen kopya (`app/Kotlin_Motor/`) kaldırıldı.
 
-### Standart Gradle kaynağı
+## Durum
 
-1. Android SDK platform-tools, platform 35, build-tools 35.0.0 ve NDK 26.1.10909125 kurun; `ANDROID_HOME` tanımlayın. JDK 17 veya uyumlu JDK 21 kullanın. Gradle wrapper 8.10.2’yi kullanır; `app/android/gradlew` çalıştırılabilir.
-2. Proje özel imza anahtarını güvenli biçimde `imza/clipforge-release.keystore` olarak yerel tutun. İzin `0600` olmalıdır. Parola/alias için ortam değişkenleri `CLIPMCP_KEYSTORE_PASSWORD`, `CLIPMCP_KEY_ALIAS` (varsayılan `clipforge`) ve isteğe bağlı `CLIPMCP_KEYSTORE` kullanın. Alternatif olarak Git dışı `imza/imza.properties` içinde `parola` ve `alias` anahtarları kullanılabilir. Parolayı komut satırına, Git’e, loga, ZIP’e veya sohbete koymayın.
-3. `npm --prefix app run build` (Hermes); ardından `cd app/android && ./gradlew assembleRelease`. Çıktı `app/android/app/build/outputs/apk/release/` altındadır. `reactNativeArchitectures=arm64-v8a` yalnızca arm64 APK üretmek için kullanılabilir; varsayılan kaynak yapılandırması tüm ABI’ları içerir.
-4. `apksigner verify --verbose <apk>` ve `aapt2 dump badging <apk>` çalıştırın. v2 `true` olmalı; uygulama etiketi `ClipMcp`, paket `com.clipforge` olmalı. `sha256sum <apk>` ile hash alın.
+Bu tablo kodun ne kadar doğrulandığını gösterir; "yazılı" olması "çalıştığı" anlamına gelmez.
 
-### Bu sandbox’ta doğrulanan alternatif
+| Alan | Durum |
+|---|---|
+| TypeScript derlemesi, ESLint (hata yok) | Doğrulandı |
+| Mobil Jest testleri (16) | Doğrulandı |
+| Cloudflare Worker testleri (22) | Doğrulandı |
+| Metro JS paketi (Android, production) | Doğrulandı |
+| Kotlin motor testleri (`validation/TestMain.kt`) | Yazılı; JDK + Gradle + org.json gerektirir, bu ortamda çalıştırılmadı |
+| Cihazda çalışma (kamera, GPU shader, MP4 export, ses) | **Doğrulanmadı** — fiziksel cihaz testi gerekir |
+| iOS | Şablon ve ikonlar var; motor yok |
 
-Sandbox’ta standart Gradle derlemesi Maven/Google plugin bağlantısı nedeniyle tamamlanamadı. `npm run apk` bu nedenle Google Drive’dan sağlanan **tarihsel** `google_drive/ClipForge.apk` dosyasını yalnızca değişmeyen React Native/Android runtime için kullanır. Kotlin motoru, React Native bridge ve Hermes kodu mevcut kaynaklardan yeniden derlenir; ikonlar ve katalog eklenir; paket yeniden oluşturulur, `zipalign` ile hizalanır, imza anahtarıyla v2 imzalanır. `scripts/build-sandbox.py` `apksigner`, `aapt2` ve SHA-256 doğrulamasını otomatik yapar. Bu yöntem APK’nın Android cihazda açıldığını kanıtlamaz; fiziksel cihaz testi ayrıca gerekir.
+### Özellikler
 
-Sandbox araç zinciri yalnızca erişilebilir kaynaklardan kurulur (GitHub AOSP mirror, npm, PyPI) ve `.tools/` altına yerleşir:
+- **Zaman çizelgesi:** klip taşıma, kırpma, bölme, çoğaltma, silme; komşu klip ve oynatıcıya yapışma.
+- **Düzenle paneli:** opaklık, ölçek, döndürme, konum, maske, opaklık keyframe'i.
+- **Yazı:** ekleme ve düzenleme.
+- **Geçişler:** 6 cihaza gömülü AGSL geçişi (Fade, BlockSlide, SlideAwayRight, DuotoneFade, FadeColor, FadeGrayscale).
+- **Efektler:** 6 hazır filtre cihazda çalışır (parlaklık/kontrast, doygunluk, sıcaklık, vinyet, tane, keskinleştirme). Katalogdaki 501 SkSL efekt yalnızca aranabilir; henüz AGSL'ye dönüştürülmedi, "Yakında" olarak işaretli.
+- **Ses:** cihazdan müzik seçme, ses düzeyi, önizleme sesi. Export'a ses karışımı kodda var (AAC); cihazda doğrulanmadı.
+- **AI köprüsü:** ortak token ile Worker'a bağlanma, op/istek işleme, yıkıcı işlemler için telefon onayı, manuel yedek (otomatik yedek yok).
 
-- **Java 21 runtime:** PyPI `jdk4py` (JRE; `javac` JDK 8 `tools.jar`’ı npm `dataslope-tools-jar`’dan çalışır; bootclasspath/exdirs shim’leri `bin/javac` sarmalayıcısındadır).
-- **Kotlin 2.5.0 derleyicisi:** npm `kotlin-compiler` (JetBrains resmî paketi), `.tools/gradle-8.10.2/lib` altına açılır.
-- **dex:** d8 yoksa AOSP `dx` kaynağı (GitHub `zoutaov/dx-mavenized`, AOSP platform_dalvik dx’i) `javac` ile derlenir. Motor `-Xlambdas=class -jvm-target 1.8` ile derlenir; dex hattı AGP desugaring kullanmadığı için invokedynamic lambda’lar dexlenemez.
-- **android.jar:** API 34, GitHub `Sable/android-platforms` (api.github.com raw).
-- **zipalign:** `scripts/zipalign.py` (build-tools binary’si yoksa); data descriptor (bit3) girdileri korunur, merkezi dizin/EOCD yalnızca offset yamasıyla yeniden yazılır; `-c` doğrulama modu vardır ve gerçek build-tools zipalign çıktısıyla karşılaştırılarak test edilmiştir.
-- **apksigner + aapt2:** npm `@postar/apktool-node` (`apksigner.jar` fat jar; aapt2 ikilisi apktool.jar içinden çıkarılır).
-- **jar aracı:** `scripts/mkjar.py`; **org.json (test için):** JSON-java 20240303 kaynağı codeload’tan çekilip derlenir (`JSON_JAR`).
+## Geliştirme
 
-Kaynak ZIP bu yerel girdileri içermez: `google_drive/ClipForge.apk` ve imza anahtarı yalnızca yereldir.
+Gereksinimler: Node.js 20+ (test edilen: 22), npm 10+, Git. Android derlemesi için JDK 17/21 ve Android SDK.
 
-APK dosyası `artifacts/ClipMcp-v3.apk`; doğrulama raporu `artifacts/verification.txt`; hash `artifacts/ClipMcp-v3.apk.sha256`. v3, yeni üretilen `imza/clipforge-release.keystore` (alias `clipmcp`) ile imzalıdır; anahtar ve parolası Git dışı `imza/` klasöründe tutulur ve kullanıcı Drive’ında özel (bağlantısız) yedeklenir. v2’den güncelleme yapılacaksa eski uygulama önce kaldırılmalıdır.
+```bash
+npm run setup                      # kök, mobil ve Cloudflare bağımlılıkları
+npm --prefix app run typecheck     # TypeScript
+npm --prefix app run lint          # ESLint
+npm test                           # mobil Jest + Worker testleri
+npm run test:kotlin                # JVM motor testleri (JAVA_HOME, GRADLE_HOME, JSON_JAR)
+npm run build                      # Metro/Hermes + Worker dry-run
+npm run dev                        # Worker önizlemesi: http://localhost:8787 (0.0.0.0)
+npm run archive                    # son commit'ten temiz kaynak ZIP (artifacts/)
+```
 
-Teslim bağlantıları: [APK (Google Drive)](https://drive.google.com/file/d/1a0fJn6ZbP5itV5ge_tGhf1OxLDY8EGWK/view), [temiz kaynak ZIP](https://drive.google.com/file/d/1t2oOFoC56gLV6sr1IxBbv2ZSmIjgkOkC/view), [doğrulama raporu](https://drive.google.com/file/d/1vfsZjnDIYPEdRlWH6q-Vr5GXn0bcsFFT/view), [GitHub sürüm notları](https://github.com/keremtulu44/Edit-mcp/releases/tag/v2.0.0). Drive bağlantıları klasör erişim izinlerini izler; GitHub release asset yüklemesi bu sandbox ağında engellendiği için dosyalar Drive’a da yüklendi.
+Yerel önizlemede Android cihaz kendi localhost'una bağlanamaz; gerçek HTTPS Worker adresini girin.
+
+## APK üretimi
+
+APK Git'e konmaz. Üretim iki girdi ister; ikisi de Git dışında, yerelde tutulur:
+
+1. **Taban APK** (`google_drive/ClipForge.apk`): React Native/Android çalışma zamanını sağlar. `scripts/build-sandbox.py` bu dosyayı kullanır; Kotlin motoru, Hermes paketi, ikonlar ve katalog bu taban üzerine yeniden derlenir ve imzalanır.
+2. **İmza anahtarı** (`imza/clipforge-release.keystore` + `imza/imza.properties` veya ortam değişkenleri): parolayı komut satırına, loga, Git'e veya sohbete yazmayın.
+
+```bash
+npm run apk                        # artifacts/ClipMcp-v<SURUM>.apk üretir (SURUM ortam değişkeni, varsayılan 2)
+```
+
+Betik `apksigner verify`, `aapt2 dump badging` ve SHA-256 kontrollerini kendisi yapar. Anahtar değişirse mevcut kurulumlar güncellenmez; kaldırıp yeniden kurmak gerekir.
+
+**Sandbox notu:** Bu geliştirme ortamında taban APK ve imza anahtarı bulunmadığı için APK üretilemedi. Drive'daki dosya yalnızca bağlayıcı üzerinden sohbete base64 olarak döner; bu da yerel bir dosyaya yazılamaz.
 
 ## Cloudflare
 
-- [Cloudflare Dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages) üzerinden Worker oluşturun. Ayrıntılı alan adları, değerler ve panel adımları: [DASHBOARD.md](cloudflare/DASHBOARD.md).
-- `npm --prefix cloudflare run build` — canlı deploy olmadan tek dosyalık `cloudflare/dashboard-worker.js` üretir; Dashboard editörüne yapıştırılabilir. `SESSION_HUB` binding’i `SessionHub` sınıfına, `CLIPMCP_BRIDGE_TOKEN` secret’ı kullanıcının seçtiği ortak tokena işaret eder. Tokenı Git’e veya sohbete yazmayın.
-- Telefon **AI / Köprü** sekmesinde Worker URL ve aynı ortak tokenı kaydeder; açılışta otomatik bağlanır. 6 haneli kod, cihaz sırrı ve saatlik değiştirilen token yoktur. Arena ajanı `Authorization: Bearer …` ile aynı tokenı kullanır. GitHub deploy yöntemi değildir.
-- AI proje/kare/medya verisini talep üzerine alır; yıkıcı op’lar için telefon onayı yoktur. Medya telefonda kalır; önizleme varsayılan, ham dosya yalnızca açıkça istenirse geçici aktarılır. Dışarıdan gelen görsel/video proje alanına kaydedilir. Başlangıç sınırı 100 MB, parça 64 KiB. R2 yoktur.
-- Yedekleme yalnızca manuel/isteğe bağlıdır: telefon **Şimdi Yedekle (manuel)** veya MCP `backup_project`. Yalnızca proje JSON ve op log saklanır; medya saklanmaz.
+- Worker kurulumu ve değişkenler: [cloudflare/DASHBOARD.md](cloudflare/DASHBOARD.md).
+- Tek dosya Dashboard sürümü: `npm --prefix cloudflare run build` → `cloudflare/dashboard-worker.js`.
+- Ortak token `CLIPMCP_BRIDGE_TOKEN` secret'ı olarak tanımlanır; Git'e veya sohbete yazılmaz.
+- Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET /capabilities`, `POST /frames`, `GET /media`, `POST /media/upload*`, `POST /relay`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws`, `POST /mcp`. `POST /mcp` Bearer ister.
+- Medya telefonda kalır; R2 yoktur. Yedek yalnızca proje JSON'u ve op günlüğüdür.
 
-Uç noktalar: `GET /health`, `GET /status`, `GET /project`, `GET /op-log`, `GET /capabilities`, `POST /frames`, `GET /media`, `POST /media/upload`, `POST /media/upload/chunk`, `POST /media/upload/finish`, `POST /relay`, `POST /backup`, `GET /backup/:project_id/latest`, `GET /ws?project_id=...`, `POST /mcp`. MCP araçları proje, kare, medya, export, yedek ve op işlemlerini kapsar; katalog 200 manifest ve 501 SkSL kaynak dosyası içerir. Altı AGSL shader Android’e gömülüdür.
+## Dizinler
 
-## Değişiklikler ve sınırlar
+- `app/` — React Native uygulaması, Android/iOS kaynakları, testler
+- `cloudflare/` — Worker, Durable Object, statik sayfa, testler
+- `catalog/` — efekt manifestleri, SkSL kaynakları, lisans denetimi
+- `docs/` — tasarım ve plan dokümanları (ajan senaryoları, uygulama planı)
+- `validation/` — JVM motor testleri ve örnek proje verisi
+- `scripts/` — APK, ikon, arşiv ve Kotlin test araçları
+- `artifacts/`, `google_drive/`, `imza/`, `.tools/` — yalnızca yerel, Git dışı
 
-- Uygulama/landing `ClipMcp`; Android ve iOS ikonları, modern koyu arayüz ve Cloudflare tanıtım sayfası eklendi.
-- React Native bridge’in gecikmeli native lookup, Promise/JSON ve WebSocket headers/reconnect davranışı düzeltildi. Ortak token, açılışta otomatik bağlantı, talep üzerine veri/medya aktarımı, manuel yedekleme ve devralma akışları desteklenir.
-- Kotlin motoru: UUID proje kimliği, op hash zinciri, render cache/transition/opacity ve export YUV tarama sırası, EOS/drain, kaynak temizliği, iptal ve süre sınırı düzeltildi. Media picker ve uygulama içi split akışı eklendi/düzeltildi.
-- İmza dosyası/parolası Git ve kaynak ZIP dışında tutulur; hardcoded parola kaldırıldı. Android debug signing config boş bırakıldı. APK’nın v2 imzası ve sertifika eşliği doğrulandı.
-- iOS native editör motoru yoktur; iOS şablonu ve ikonları sağlanır, iOS derlemesi/çalışması doğrulanmadı. Android cihazda gerçek kamera/medya, GPU shader ve MP4 export testi yapılmadı. Cloudflare gerçek hesabı bağlı olmadığı için canlı URL üretilemedi.
+## Lisans ve kaynaklar
 
-## Dosya haritası
-
-- `app/` — React Native UI, Android kaynakları, iOS şablonu; `app/android/app/src/main/java/com/clipforge/engine/` aktif Kotlin motoru.
-- `cloudflare/` — Worker, Durable Object, statik landing ve testler; `cloudflare/scripts/prepare.mjs` statik varlıkları üretir.
-- `catalog/` — manifest, shader ve lisans/audit kaynakları; `catalog/audit/` kaynak lisanslarını içerir.
-- `validation/` — Kotlin/JVM doğrulama ve örnek kaynaklar; `scripts/` — APK, ikon ve temiz kaynak arşivi araçları.
-- `artifacts/`, `google_drive/`, `imza/`, `.tools/` — yalnızca yerel, Git dışı. İmza ve indirilen Drive arşivleri yayımlanmaz.
+Katalog efektlerinin lisansları `catalog/audit/` altındadır. İmza anahtarları ve indirilen Drive arşivleri hiçbir zaman yayımlanmaz.

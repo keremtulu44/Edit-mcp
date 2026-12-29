@@ -65,6 +65,17 @@ object KeyframeEvaluator {
         return number(if (relevant.length() > 0) relevant else null, timeMs, default)
     }
 
+    /** Takma adlı özellik araması: "transform.scale_x" veya "scale_x" gibi adları tek keyframe setinde birleştirir. */
+    fun propertyAny(clip: JSONObject, props: List<String>, timeMs: Long, default: Double): Double {
+        val kfs = clip.optJSONArray("keyframes") ?: JSONArray()
+        val relevant = JSONArray()
+        for (i in 0 until kfs.length()) {
+            val k = kfs.optJSONObject(i) ?: continue
+            if (k.optString("property") in props) relevant.put(k)
+        }
+        return number(if (relevant.length() > 0) relevant else null, timeMs, default)
+    }
+
     /** Hız eğrisinin integrali: kaynak zaman = source_in + ∫ speed(u) du (1ms tablo). */
     fun sourceTime(clip: JSONObject, localMs: Long): Long {
         val base = clip.optJSONObject("speed")?.optDouble("base", 1.0) ?: 1.0

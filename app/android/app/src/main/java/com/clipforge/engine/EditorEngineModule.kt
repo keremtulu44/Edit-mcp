@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RuntimeShader
 import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Build
@@ -17,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import kotlin.math.roundToInt
 
 class EditorEngineModule(reactContext: ReactApplicationContext) :
@@ -32,6 +35,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     private val jobs = HashMap<String, ExportJob>()
     private var agentEnabled = true
     private var pickerPromise: Promise? = null
+    private var audioPlayer: MediaPlayer? = null
 
     init {
         java.util.Timer("clipmcp-media-cleanup", true).scheduleAtFixedRate(object : java.util.TimerTask() {
@@ -106,19 +110,19 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         pickerPromise = promise
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*"))
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*", "audio/*"))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             activity.startActivityForResult(intent, PICK_MEDIA)
         } catch (e: Exception) { pickerPromise = null; promise.reject("MEDIA_ERROR", e.message) }
     }
 
     @ReactMethod fun getFrames(timesJson: String, maxSize: Double, promise: Promise) = ok(promise) {
-        frames(JSONArray(timesJson), maxSize, "png")
+        frames(executor.state(), executor.version(), JSONArray(timesJson), maxSize, "png")
     }
 
-    private fun frames(times: JSONArray, maxSize: Double, format: String): JSONObject {
+    private fun frames(state: JSONObject, version: Int, times: JSONArray, maxSize: Double, format: String): JSONObject {
         if (times.length() < 1 || times.length() > 4) throw OpException("INVALID_TIMES", "en fazla 4 kare")
-        val p = executor.state()
+        val p = state
         val sw = p.optJSONObject("settings")?.optInt("width", 1280) ?: 1280
         val sh = p.optJSONObject("settings")?.optInt("height", 720) ?: 720
         val cap = maxSize.coerceIn(64.0, 640.0)
@@ -135,7 +139,53 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             else frame.put("jpeg_base64", jpegBase64(bmp))
             out.put(frame); bmp.recycle()
         }
-        return JSONObject().put("version", executor.version()).put("frames", out)
+        return JSONObject().put("version", version).put("frames", out)
+    }
+
+    /** WP-2: dry-run — op paketini geçici kopyada uygular, kare JPEG döndürür; proje kaydedilmez. */
+    private fun previewOps(p: JSONObject): JSONObject {
+        val ops = p.getJSONArray("ops")
+        if (ops.length() < 1 || ops.length() > 100) throw OpException("BAD_REQUEST", "ops 1-100 arası olmalı")
+        val tmp = File(rootDir, "preview_" + System.nanoTime())
+        try {
+            tmp.mkdirs()
+            File(tmp, "project.json").writeText(Canonical.stringOf(executor.state()))
+            val preview = OpExecutor(tmp)
+            preview.applyOps(JSONObject().put("base_version", preview.version())
+                .put("source", "ajan").put("ops", ops))
+            val frames = frames(preview.state(), preview.version(), p.getJSONArray("times"),
+                p.optDouble("max_size", 480.0), "jpeg")
+            return JSONObject().put("version_dry", preview.version()).put("state_hash_dry", preview.hash())
+                .put("applied", ops.length()).put("frames", frames.getJSONArray("frames"))
+        } finally { tmp.deleteRecursively() }
+    }
+
+    /** WP-4: yüksek çözünürlüklü tek kare (kapak/thumbnail üretimi). */
+    private fun renderStill(p: JSONObject): JSONObject {
+        val t = p.getLong("time_ms")
+        val width = p.optInt("width", 1280).coerceIn(64, 2160)
+        val state = executor.state()
+        val sw = state.optJSONObject("settings")?.optInt("width", 1280) ?: 1280
+        val sh = state.optJSONObject("settings")?.optInt("height", 720) ?: 720
+        val scale = width.toDouble() / maxOf(sw, 1)
+        val h = ((sh * scale).roundToInt() / 2 * 2).coerceAtLeast(64).coerceAtMost(3840)
+        val bmp = engine.renderFrame(state, t, maxOf(64, width / 2 * 2), h)
+        try {
+            val bos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 90, bos)
+            return JSONObject().put("time_ms", t).put("width", bmp.width).put("height", bmp.height)
+                .put("jpeg_base64", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
+        } finally { bmp.recycle() }
+    }
+
+    /** WP-4: bitmiş export dosyasını AI'a chunked aktarma. */
+    private fun exportFile(p: JSONObject): JSONObject {
+        val job = jobs[p.getString("job_id")] ?: throw OpException("NOT_FOUND", "export işi yok: " + p.getString("job_id"))
+        if (job.state != "done") throw OpException("EXPORT_NOT_DONE", "export bitmedi: " + job.state)
+        val path = job.outputPath ?: throw OpException("EXPORT_NOT_DONE", "çıkış dosyası yok")
+        val file = File(path)
+        if (!file.isFile) throw OpException("MEDIA_UNAVAILABLE", "export dosyası bulunamadı")
+        return transfers.startDownload("export_" + p.getString("job_id"), file.name, "video/mp4") { FileInputStream(file) }
     }
 
     @ReactMethod fun verifyParity(timesJson: String, promise: Promise) = ok(promise) { parity(JSONArray(timesJson)) }
@@ -155,10 +205,13 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val p = JSONObject(payloadJson)
         when (action) {
             "get_project" -> executor.state()
-            "get_op_log" -> JSONObject().put("project_id", executor.state().getString("id")).put("op_log", executor.opLog(p.optInt("limit", 25).coerceIn(1, 200)))
+            "get_op_log" -> JSONObject().put("project_id", executor.state().getString("id")).put("op_log", executor.opLog(p.optInt("limit", 25).coerceIn(1, 200), p.optLong("since_seq", -1)))
             "get_capabilities" -> capabilities()
-            "get_frames" -> frames(p.getJSONArray("times"), p.optDouble("max_size", 480.0), p.optString("format", "jpeg"))
+            "get_frames" -> frames(executor.state(), executor.version(), p.getJSONArray("times"), p.optDouble("max_size", 480.0), p.optString("format", "jpeg"))
             "verify_parity" -> parity(p.getJSONArray("times"))
+            "preview_ops" -> previewOps(p)
+            "render_still" -> renderStill(p)
+            "get_export_file" -> exportFile(p)
             "list_media" -> listMedia()
             "get_media" -> getMedia(p)
             "get_media_chunk" -> transfers.readChunk(p.getString("transfer_id"), p.getLong("offset"), p.optInt("length", MediaTransfers.CHUNK_BYTES))
@@ -172,6 +225,10 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             "get_export_status" -> exportStatus(p.getString("job_id"))
             "cancel_export" -> { requireAgent(); cancelExport(p.getString("job_id")) }
             "backup_project" -> backupSnapshot(p.optInt("limit", 25).coerceIn(1, 200))
+            "import_template" -> { requireAgent(); importTemplateInternal(p) }
+            "install_shader" -> { requireAgent(); installShaderInternal(p) }
+            "list_user_shaders" -> listUserShadersInternal()
+            "remove_user_shader" -> { requireAgent(); removeUserShaderInternal(p.getString("id")) }
             else -> throw OpException("UNKNOWN_ACTION", "bilinmeyen köprü işlemi: $action")
         }
     }
@@ -187,6 +244,75 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         addMediaInternal(Uri.parse(uri), name)
     }
 
+    /** Varlık karesi: klip şeridi ve medya kütüphanesi thumbnail'ları. */
+    @ReactMethod fun getAssetThumbnail(assetId: String, timeMs: Double, size: Double, promise: Promise) = ok(promise) {
+        val a = asset(assetId)
+        if (a.optString("local_uri", "").startsWith("demo://")) throw OpException("DEMO_ASSET", "demo medyasının karesi yok")
+        val type = a.optString("type")
+        if (type != "video" && type != "image") throw OpException("MEDIA_NOT_SUPPORTED", "ses varlığının karesi yok")
+        val uri = assetUri(a)
+        val cap = size.coerceIn(64.0, 640.0).toInt()
+        val bmp: Bitmap = if (type == "video") {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(ctx, uri)
+                r.getFrameAtTime(timeMs.toLong() * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+                    ?: throw OpException("MEDIA_UNAVAILABLE", "video karesi alınamadı")
+            } finally { r.release() }
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val sample = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / cap)
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: throw OpException("MEDIA_UNAVAILABLE", "görsel açılamadı")
+        }
+        try {
+            val scale = minOf(1.0, cap.toDouble() / maxOf(bmp.width, bmp.height))
+            val w = maxOf(1, (bmp.width * scale).roundToInt()); val h = maxOf(1, (bmp.height * scale).roundToInt())
+            val scaled = if (w == bmp.width && h == bmp.height) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+            val out = JSONObject().put("asset_id", assetId).put("time_ms", timeMs.toLong())
+                .put("width", w).put("height", h).put("jpeg_base64", jpegBase64(scaled))
+            if (scaled !== bmp) scaled.recycle()
+            out
+        } finally { bmp.recycle() }
+    }
+
+    /** Müzik önizlemesi: oynatma sırasında aktif ses klibi cihazda duyulur. */
+    @ReactMethod fun previewAudio(assetId: String, timeMs: Double, volume: Double, promise: Promise) = ok(promise) {
+        val a = asset(assetId)
+        val uri = assetUri(a)
+        audioPlayer?.release()
+        audioPlayer = null
+        val player = MediaPlayer()
+        try {
+            val afd = ctx.contentResolver.openAssetFileDescriptor(uri, "r")
+                ?: throw OpException("MEDIA_UNAVAILABLE", "ses açılamadı")
+            try { player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.declaredLength) }
+            finally { afd.close() }
+        } catch (e: OpException) { player.release(); throw e }
+        catch (e: Exception) { player.release(); throw OpException("MEDIA_UNAVAILABLE", "ses okunamadı: ${e.message}") }
+        try {
+            player.setVolume(volume.toFloat().coerceIn(0f, 2f), volume.toFloat().coerceIn(0f, 2f))
+            player.prepare()
+            player.seekTo(timeMs.toLong().coerceAtLeast(0).toInt())
+            player.start()
+        } catch (e: Exception) { player.release(); throw OpException("MEDIA_ERROR", "ses başlatılamadı: ${e.message}") }
+        audioPlayer = player
+        JSONObject().put("playing", true).put("asset_id", assetId).put("time_ms", timeMs.toLong())
+    }
+
+    @ReactMethod fun stopAudioPreview(promise: Promise) = ok(promise) {
+        audioPlayer?.let { try { it.stop() } catch (_: Exception) {}; it.release() }
+        audioPlayer = null
+        JSONObject().put("playing", false)
+    }
+
+    override fun invalidate() {
+        audioPlayer?.release()
+        audioPlayer = null
+    }
+
     private fun displayName(uri: Uri): String {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) return it.getString(0) ?: uri.lastPathSegment ?: "medya"
@@ -197,6 +323,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
     private fun inferMime(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
         "jpg", "jpeg" -> "image/jpeg"; "png" -> "image/png"; "webp" -> "image/webp"; "gif" -> "image/gif"; "bmp" -> "image/bmp"
         "mp4" -> "video/mp4"; "mov" -> "video/quicktime"; "webm" -> "video/webm"; "mkv" -> "video/x-matroska"; "3gp" -> "video/3gpp"; "m4v" -> "video/x-m4v"
+        "mp3" -> "audio/mpeg"; "m4a" -> "audio/mp4"; "aac" -> "audio/aac"; "wav" -> "audio/wav"; "ogg" -> "audio/ogg"; "flac" -> "audio/flac"
         else -> "application/octet-stream"
     }
 
@@ -209,7 +336,8 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val resolved = mimeOverride ?: ctx.contentResolver.getType(uri)
         val mime = if (resolved.isNullOrEmpty() || resolved == "application/octet-stream") inferMime(name) else resolved
         val isVideo = mime.startsWith("video/")
-        if (source == "ajan" && !isVideo && !mime.startsWith("image/")) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel veya video")
+        val isAudio = mime.startsWith("audio/")
+        if (source == "ajan" && !isVideo && !isAudio && !mime.startsWith("image/")) throw OpException("UNSUPPORTED_MEDIA", "yalnızca görsel, video veya ses")
         var dur = 5000L; var w = 1280; var h = 720
         if (isVideo) {
             val r = MediaMetadataRetriever()
@@ -220,6 +348,14 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
                 h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.coerceAtLeast(1) ?: 720
             } catch (e: Exception) { if (source == "ajan") throw OpException("INVALID_MEDIA", "video okunamadı") else throw e }
             finally { r.release() }
+        } else if (isAudio) {
+            val r = MediaMetadataRetriever()
+            try {
+                if (uri.scheme == "content" || uri.scheme == "file") r.setDataSource(ctx, uri) else r.setDataSource(uri.path)
+                dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(1) ?: 5000L
+            } catch (e: Exception) { if (source == "ajan") throw OpException("INVALID_MEDIA", "ses okunamadı") else throw e }
+            finally { r.release() }
+            w = 0; h = 0
         } else {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
@@ -227,26 +363,53 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
             else if (source == "ajan") throw OpException("INVALID_MEDIA", "görsel okunamadı")
         }
         val assetId = "asset_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
-        val asset = JSONObject().put("id", assetId).put("type", if (isVideo) "video" else "image")
+        val assetType = if (isVideo) "video" else if (isAudio) "audio" else "image"
+        val asset = JSONObject().put("id", assetId).put("type", assetType)
             .put("local_uri", uri.toString()).put("duration_ms", dur).put("width", w).put("height", h).put("name", name)
             .put("mime_type", mime).put("size_bytes", uriSize(uri))
         val ops = JSONArray().put(JSONObject().put("type", "add_asset").put("asset", asset))
         if (addToTimeline) {
             val tracks = executor.state().getJSONArray("tracks")
-            val track = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }.firstOrNull { it.optString("type") == "video" }
-                ?: throw OpException("NOT_FOUND", "video track bulunamadı")
-            val existing = track.getJSONArray("clips")
-            var timelineStart = 0L
-            for (i in 0 until existing.length()) {
-                val c = existing.optJSONObject(i) ?: continue
-                timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+            if (isAudio) {
+                val audioTrack = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
+                    .firstOrNull { it.optString("type") == "audio" }
+                val trackId: String
+                var timelineStart = 0L
+                if (audioTrack == null) {
+                    trackId = "track_a1"
+                    ops.put(JSONObject().put("type", "add_track").put("track", JSONObject()
+                        .put("id", trackId).put("type", "audio").put("order", 3)
+                        .put("blend_mode", "normal").put("opacity", 1.0).put("clips", JSONArray())))
+                } else {
+                    trackId = audioTrack.getString("id")
+                    val existing = audioTrack.optJSONArray("clips") ?: JSONArray()
+                    for (i in 0 until existing.length()) {
+                        val c = existing.optJSONObject(i) ?: continue
+                        timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+                    }
+                }
+                val clip = JSONObject().put("id", "mus_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
+                    .put("kind", "audio").put("asset_id", assetId)
+                    .put("source_in_ms", 0).put("source_out_ms", dur)
+                    .put("timeline_start_ms", timelineStart).put("duration_ms", dur)
+                    .put("opacity", 1.0).put("volume", 1.0)
+                ops.put(JSONObject().put("type", "add_clip").put("track_id", trackId).put("clip", clip))
+            } else {
+                val track = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }.firstOrNull { it.optString("type") == "video" }
+                    ?: throw OpException("NOT_FOUND", "video track bulunamadı")
+                val existing = track.getJSONArray("clips")
+                var timelineStart = 0L
+                for (i in 0 until existing.length()) {
+                    val c = existing.optJSONObject(i) ?: continue
+                    timelineStart = maxOf(timelineStart, c.optLong("timeline_start_ms", 0) + c.optLong("duration_ms", 0))
+                }
+                val clip = JSONObject().put("id", "clip_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
+                    .put("kind", if (isVideo) "video" else "image").put("asset_id", assetId)
+                    .put("source_in_ms", 0).put("source_out_ms", minOf(dur, 4000L))
+                    .put("timeline_start_ms", timelineStart).put("duration_ms", minOf(dur, 4000L))
+                    .put("opacity", 1.0).put("volume", 1.0)
+                ops.put(JSONObject().put("type", "add_clip").put("track_id", track.getString("id")).put("clip", clip))
             }
-            val clip = JSONObject().put("id", "clip_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12))
-                .put("kind", if (isVideo) "video" else "image").put("asset_id", assetId)
-                .put("source_in_ms", 0).put("source_out_ms", minOf(dur, 4000L))
-                .put("timeline_start_ms", timelineStart).put("duration_ms", minOf(dur, 4000L))
-                .put("opacity", 1.0).put("volume", 1.0)
-            ops.put(JSONObject().put("type", "add_clip").put("track_id", track.getString("id")).put("clip", clip))
         }
         val receipt = executor.applyOps(JSONObject().put("base_version", executor.version()).put("source", source)
             .put("summary_tr", "medya eklendi: $name").put("ops", ops))
@@ -373,7 +536,7 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         val w = ((sw * scale).roundToInt() / 2 * 2).coerceAtLeast(64)
         val h = ((sh * scale).roundToInt() / 2 * 2).coerceAtLeast(64)
         val jobId = "job_" + System.currentTimeMillis()
-        val job = ExportJob(engine, exportsDir, p, w, h, cfg.optInt("fps", 24).coerceIn(1, 60)) { _, _ -> }
+        val job = ExportJob(engine, exportsDir, p, w, h, cfg.optInt("fps", 24).coerceIn(1, 60), File(rootDir, "media/files")) { _, _ -> }
         jobs[jobId] = job
         Thread(job, "clipforge-export").start()
         return JSONObject().put("job_id", jobId).put("exported_version", executor.version()).put("width", w).put("height", h)
@@ -391,16 +554,106 @@ class EditorEngineModule(reactContext: ReactApplicationContext) :
         job.cancel(); return JSONObject().put("cancelled", true)
     }
 
+    @ReactMethod fun importTemplate(payloadJson: String, promise: Promise) = ok(promise) { importTemplateInternal(JSONObject(payloadJson)) }
+
+    private val userShadersDir = File(rootDir, "usershaders")
+
+    /** WP-7: kullanıcı shader kurulumu — derleme denemesi + uniform/param eşleşmesi + kota. */
+    @ReactMethod fun installShader(payloadJson: String, promise: Promise) = ok(promise) { installShaderInternal(JSONObject(payloadJson)) }
+
+    private fun installShaderInternal(p: JSONObject): JSONObject {
+        if (Build.VERSION.SDK_INT < 33) throw OpException("UNSUPPORTED_DEVICE", "AGSL Android 13+ gerekir")
+        val rawId = p.getString("id")
+        val id = if (rawId.startsWith("user_")) rawId else "user_" + rawId
+        if (!Regex("^[a-z0-9][a-z0-9_.-]{2,48}$").matches(id)) throw OpException("BAD_REQUEST", "geçersiz shader id: $id")
+        val source = p.getString("agsl")
+        if (source.toByteArray(Charsets.UTF_8).size > 16384) throw OpException("SHADER_TOO_LARGE", "kaynak 16 KB sınırını aşıyor")
+        try { RuntimeShader(source) } catch (e: Exception) { throw OpException("SHADER_COMPILE_ERROR", "derleme hatası: ${e.message}") }
+        val core = setOf("_from", "_to", "_resolution", "progress", "ratio")
+        val uniforms = Regex("uniform\\s+\\w+\\s+(\\w+)").findAll(source).map { it.groupValues[1] }.toMutableSet()
+        val params = p.optJSONArray("params") ?: JSONArray()
+        for (i in 0 until params.length()) {
+            val name = params.optJSONObject(i)?.optString("name") ?: continue
+            if (name !in uniforms) throw OpException("UNIFORM_MISMATCH", "param shader'da uniform değil: $name")
+            uniforms.remove(name)
+        }
+        uniforms.removeAll(core)
+        if (uniforms.isNotEmpty()) throw OpException("UNIFORM_MISMATCH", "params'ta tanımsız uniform: $uniforms")
+        userShadersDir.mkdirs()
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        if (!File(userShadersDir, "$id.agsl").exists() && idx.length() >= 50) throw OpException("SHADER_QUOTA", "kullanıcı shader kotası dolu (50)")
+        File(userShadersDir, "$id.agsl").writeText(source)
+        idx.put(id, JSONObject().put("id", id).put("name_tr", p.optString("name_tr", id))
+            .put("category", p.optString("category", "filter")).put("min_sdk", 33)
+            .put("params", params).put("installed_at", System.currentTimeMillis()))
+        indexFile.writeText(Canonical.stringOf(idx))
+        return JSONObject().put("installed", true).put("id", id).put("params", params.length())
+    }
+
+    @ReactMethod fun listUserShaders(promise: Promise) = ok(promise) { listUserShadersInternal() }
+
+    private fun listUserShadersInternal(): JSONObject {
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        val out = JSONArray()
+        val keys = ArrayList<String>()
+        val it0 = idx.keys()
+        while (it0.hasNext()) keys.add(it0.next())
+        for (k in keys.sorted()) out.put(idx.getJSONObject(k))
+        return JSONObject().put("shaders", out).put("count", out.length()).put("quota", 50)
+    }
+
+    @ReactMethod fun removeUserShader(shaderId: String, promise: Promise) = ok(promise) {
+        removeUserShaderInternal(shaderId)
+    }
+
+    private fun removeUserShaderInternal(shaderId: String): JSONObject {
+        val id = if (shaderId.startsWith("user_")) shaderId else "user_$shaderId"
+        val file = File(userShadersDir, "$id.agsl")
+        if (!file.isFile) throw OpException("NOT_FOUND", "kullanıcı shader yok: $id")
+        file.delete()
+        val indexFile = File(userShadersDir, "index.json")
+        val idx = if (indexFile.exists()) runCatching { JSONObject(indexFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+        idx.remove(id)
+        indexFile.writeText(Canonical.stringOf(idx))
+        return JSONObject().put("removed", true).put("id", id)
+    }
+
+    /** WP-5: şablonu mevcut projeye uygular; slot→gerçek asset eşlemesi doğrulanır. */
+    private fun importTemplateInternal(p: JSONObject): JSONObject {
+        val template = JSONObject(p.getString("project_json"))
+        val map = p.getJSONObject("asset_map")
+        val current = executor.state()
+        val realIds = HashSet<String>()
+        val assets = current.optJSONArray("assets") ?: JSONArray()
+        for (i in 0 until assets.length()) realIds.add(assets.getJSONObject(i).optString("id"))
+        val keys = ArrayList<String>()
+        val it0 = map.keys()
+        while (it0.hasNext()) keys.add(it0.next())
+        for (k in keys) if (!realIds.contains(map.optString(k))) throw OpException("UNKNOWN_ASSET", "asset_map gerçek asset içermiyor: " + map.optString(k))
+        val merged = Templates.importTemplate(current, template, map)
+        val receipt = executor.applyOps(JSONObject().put("base_version", executor.version())
+            .put("source", "ajan").put("summary_tr", "şablon uygulandı: " + template.optString("name", "adsız"))
+            .put("ops", JSONArray().put(JSONObject().put("type", "apply_project_patch").put("project", merged))))
+        return receipt.put("imported", true).put("slots", keys.size)
+    }
+
     @ReactMethod fun getCapabilities(promise: Promise) = ok(promise) { capabilities() }
 
     private fun capabilities(): JSONObject {
         val t0 = SystemClock.elapsedRealtime()
         engine.renderFrame(executor.state(), 1000L, 160, 90).recycle()
         val ms = SystemClock.elapsedRealtime() - t0
+        val t1 = SystemClock.elapsedRealtime()
+        engine.renderFrame(executor.state(), 1000L, 480, 270).recycle()
+        val ms480 = SystemClock.elapsedRealtime() - t1
         return JSONObject().put("engine", "Kotlin + Skia Canvas")
             .put("shader_dialect", if (Build.VERSION.SDK_INT >= 33) "AGSL" else "SkSL/Canvas")
             .put("android_sdk", Build.VERSION.SDK_INT).put("version", executor.version()).put("state_hash", executor.hash())
-            .put("ms_per_frame_160x90", ms).put("agent_enabled", agentEnabled)
+            .put("ms_per_frame_160x90", ms).put("ms_per_frame_480x270", ms480).put("agent_enabled", agentEnabled)
+            .put("bridge_tools", 25).put("agsl", Build.VERSION.SDK_INT >= 33).put("device_model", Build.MODEL)
+            .put("user_shader_quota", 50).put("user_shader_sdk_min", 33)
             .put("media_max_bytes", MediaTransfers.MAX_BYTES).put("media_chunk_bytes", MediaTransfers.CHUNK_BYTES)
     }
 

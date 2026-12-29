@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.math.*
 
 /**
@@ -15,6 +16,8 @@ import kotlin.math.*
  *geçişlerde kullanılır, alt sürümlerde aynı matematik Canvas ile uygulanır.
  */
 class RenderEngine(private val context: Context) {
+
+    private val effectRunner = EffectRunner(context, File(context.filesDir, "clipforge/usershaders"))
 
     private val retrieverCache = object : LinkedHashMap<String, Bitmap>(12, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>): Boolean {
@@ -70,16 +73,19 @@ class RenderEngine(private val context: Context) {
                 val alpha = (opacity * 255).toInt().coerceIn(0, 255)
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.alpha = alpha }
 
-                val bitmap = clipBitmap(clip, assets, local, width, height)
+                var bitmap = clipBitmap(clip, assets, local, width, height)
                     ?: textBitmap(clip, local, width, height)
+                // WP-6: klip efekt zinciri (clip.effects) — AGSL RuntimeShader (Android 13+)
+                bitmap = effectRunner.applyToBitmap(bitmap, clip.optJSONArray("effects"), local, clip)
 
                 if (bitmap != null) {
                     val tr = clip.optJSONObject("transform") ?: JSONObject()
-                    val sx = KeyframeEvaluator.property(clip, "transform.scale_x", local, tr.optDouble("scale_x", 1.0))
-                    val sy = KeyframeEvaluator.property(clip, "transform.scale_y", local, tr.optDouble("scale_y", 1.0))
-                    val rot = KeyframeEvaluator.property(clip, "transform.rotation", local, tr.optDouble("rotation", 0.0))
-                    val tx = KeyframeEvaluator.property(clip, "transform.x", local, tr.optDouble("x", 0.0))
-                    val ty = KeyframeEvaluator.property(clip, "transform.y", local, tr.optDouble("y", 0.0))
+                    // WP-8: iki adlandırma da kabul edilir (transform.scale_x / scale_x) — Ken Burns keyframe'leri artık enterpole edilir.
+                    val sx = KeyframeEvaluator.propertyAny(clip, listOf("transform.scale_x", "scale_x"), local, tr.optDouble("scale_x", 1.0))
+                    val sy = KeyframeEvaluator.propertyAny(clip, listOf("transform.scale_y", "scale_y"), local, tr.optDouble("scale_y", 1.0))
+                    val rot = KeyframeEvaluator.propertyAny(clip, listOf("transform.rotation", "rotation"), local, tr.optDouble("rotation", 0.0))
+                    val tx = KeyframeEvaluator.propertyAny(clip, listOf("transform.x", "x"), local, tr.optDouble("x", 0.0))
+                    val ty = KeyframeEvaluator.propertyAny(clip, listOf("transform.y", "y"), local, tr.optDouble("y", 0.0))
                     val mask = clip.optJSONObject("mask")
 
                     val masked = if (mask != null && mask.optString("type", "none") != "none")
@@ -182,12 +188,14 @@ class RenderEngine(private val context: Context) {
         return b
     }
 
-    private fun applyMask(src: Bitmap, mask: JSONObject, local: Long, w: Int, h: Int): Bitmap {
+    private fun applyMask(src: Bitmap, mask: JSONObject, local: Long, w: Int, h: Int, pxScale: Float = 1f): Bitmap {
         val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val path = Path()
         when (mask.optString("type", "none")) {
-            "rect" -> path.addRect(RectF(w * 0.15f, h * 0.15f, w * 0.85f, h * 0.85f), Path.Direction.CW)
+            // set_mask doğrulamasıyla aynı sözlük: rectangle/rounded_rect takma adları da burada tanınır
+            "rect", "rectangle" -> path.addRect(RectF(w * 0.15f, h * 0.15f, w * 0.85f, h * 0.85f), Path.Direction.CW)
+            "rounded_rect" -> path.addRoundRect(RectF(w * 0.15f, h * 0.15f, w * 0.85f, h * 0.85f), w * 0.06f, h * 0.06f, Path.Direction.CW)
             "ellipse" -> path.addOval(RectF(w * 0.12f, h * 0.12f, w * 0.88f, h * 0.88f), Path.Direction.CW)
             "polygon" -> {
                 val arr = mask.optJSONArray("points") ?: JSONArray()

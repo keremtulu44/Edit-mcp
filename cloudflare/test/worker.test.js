@@ -32,11 +32,53 @@ test('health and bundled catalog are public; private routes fail closed',async()
 });
 
 test('MCP lists read, media and edit tools; catalog remains public',async()=>{
-  const {env}=environment();const init=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize'});assert.equal((await init.json()).result.serverInfo.name,'ClipMcp');
-  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'});const names=(await list.json()).result.tools.map(x=>x.name);
-  for(const name of ['get_project','get_frames','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','relay_ops','backup_project'])assert.ok(names.includes(name),name);
-  const c=await mcp(env,'search_effects',{q:'Fade'},null);assert.ok(JSON.parse((await c.json()).result.content[0].text).effects.length>0);
-  const denied=await mcp(env,'get_project',{},null);assert.equal((await denied.json()).result.isError,true);
+  const {env}=environment();const init=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'initialize'},token);assert.equal((await init.json()).result.serverInfo.name,'ClipMcp');
+  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'},token);const names=(await list.json()).result.tools.map(x=>x.name);
+  for(const name of ['get_project','get_frames','list_media','get_media','get_media_chunk','upload_media','upload_media_chunk','finish_media_upload','relay_ops','backup_project','get_op_schema'])assert.ok(names.includes(name),name);
+  const c=await call(env,'/effects?q=Fade');assert.ok((await c.json()).effects.length>0);
+  const denied=await mcp(env,'get_project',{},null);assert.equal(denied.status,401);
+});
+
+test('POST /mcp requires Bearer for every method (report P0.1)',async()=>{
+  const {env}=environment();
+  for(const method of ['initialize','tools/list','tools/call']) {
+    const r=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method,params:method==='tools/call'?{name:'get_project',arguments:{}}:undefined});
+    assert.equal(r.status,401,method);
+  }
+  const wrong=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},'Bearer yanlis');assert.equal(wrong.status,401);
+  const ok=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:1,method:'tools/list'},token);assert.equal(ok.status,200);
+});
+
+test('security headers on every response; CORS allowlist only (report P0.3)',async()=>{
+  const {env}=environment();
+  const health=await call(env,'/health');assert.equal(health.headers.get('x-content-type-options'),'nosniff');assert.equal(health.headers.get('x-frame-options'),'DENY');assert.equal(health.headers.get('referrer-policy'),'no-referrer');
+  assert.equal(health.headers.get('access-control-allow-origin'),null);
+  const same=new Request('https://clipmcp.test/health',{headers:{origin:'https://clipmcp.test'}});
+  const sameRes=await worker.fetch(same,env);assert.equal(sameRes.headers.get('access-control-allow-origin'),'https://clipmcp.test');
+  const evil=await call(env,'/health','GET',undefined,undefined,{origin:'https://evil.example'});assert.equal(evil.headers.get('access-control-allow-origin'),null);
+  const listed=environment();listed.env.CORS_ORIGINS='https://panel.example';
+  const allowed=await call(listed.env,'/health','GET',undefined,undefined,{origin:'https://panel.example'});assert.equal(allowed.headers.get('access-control-allow-origin'),'https://panel.example');
+});
+
+test('catalog pagination and totals; op schema tool (report P2.13/P2.11)',async()=>{
+  const {env}=environment();
+  const page=await call(env,'/effects?limit=2&offset=2');const data=await page.json();
+  assert.equal(data.effects.length,2);assert.equal(data.total,200);assert.equal(data.offset,2);
+  const s=await mcp(env,'get_op_schema');const schema=JSON.parse((await s.json()).result.content[0].text);
+  assert.equal(schema.ops.set_mask.fields.mask_type,'string: none|ellipse|rectangle|rounded_rect');
+  assert.ok(schema.ops.set_transition.fields.effect_id.includes('none'));
+  assert.ok(schema.ops.apply_project_patch.note.includes('ONAYI'));
+  const media405=await call(env,'/media','POST',{x:1},token);assert.equal(media405.status,405);
+  const unknown=await call(env,'/relay','POST',{action:'get_backup'},token);assert.equal(unknown.status,501);assert.equal((await unknown.json()).error,'UNKNOWN_ACTION');
+});
+
+test('get_capabilities bridge_tools equals tools/list count (report #12)',async()=>{
+  const {env,phone}=environment();await connect(env);
+  phone.handler=()=>({bridge_tools:25,agsl:true});
+  const cap=await mcp(env,'get_capabilities');const data=JSON.parse((await cap.json()).result.content[0].text);
+  const list=await call(env,'/mcp','POST',{jsonrpc:'2.0',id:2,method:'tools/list'},token);
+  const count=(await list.json()).result.tools.length;
+  assert.equal(data.bridge_tools,count);assert.equal(data.mcp_tools,count);assert.equal(data.bridge_actions,25);
 });
 
 test('old pairing and revocation endpoints are retired',async()=>{
@@ -101,4 +143,81 @@ test('backup validates hash chains and accepts valid tails',async()=>{
   assert.equal((await call(env,'/backup','POST',backupBody(project,2,[{...entry,hash:'a'.repeat(64)}]),token)).status,409);
   const tail={prev_hash:'b'.repeat(64),seq:27,version:3};tail.hash=await digest(tail.prev_hash+JSON.stringify(tail));
   assert.equal((await call(env,'/backup','POST',backupBody(project,3,[tail]),token)).status,200);
+});
+
+test('preview_ops validates payload and relays as a request action',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,frames:[],version_dry:2});
+  let r=await mcp(env,'preview_ops',{ops:[{type:'set_opacity',track_id:'track_v1',clip_id:'clip_a',value:0.5}],times:[100,200]});
+  const data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'preview_ops');assert.equal(data.version_dry,2);
+  r=await mcp(env,'preview_ops',{ops:[],times:[100]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{foo:'bar'}],times:[100]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{type:'x'}],times:[0,1,2,3,4]});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'preview_ops',{ops:[{type:'x'}],times:[100],max_size:1000});assert.equal((await r.json()).result.isError,true);
+});
+
+test('request_approval waits for the phone card with an extended timeout',async()=>{
+  const {env,phone}=environment();await connect(env);
+  let r=await mcp(env,'request_approval',{summary_tr:''});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'request_approval',{summary_tr:'ok',op_types:'delete'});assert.equal((await r.json()).result.isError,true);
+  // RELAY_TIMEOUT_MS=100 iken 200 ms sonra yanıt döner: 120 sn onay penceresi kanıtı
+  phone.handler=async msg=>{await new Promise(res=>setTimeout(res,200));return {approved:true,reason:'user_approved'};};
+  r=await mcp(env,'request_approval',{summary_tr:'100 klip silme',op_types:['delete'],affected_count:100});
+  const data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.approved,true);
+});
+
+test('render_still validates width and get_export_file relays the job id',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'render_still',{time_ms:100,width:4000});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'render_still',{time_ms:-1});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'render_still',{time_ms:1500});assert.equal(JSON.parse((await r.json()).result.content[0].text).payload.width,1280);
+  r=await mcp(env,'get_export_file',{job_id:'job_123'});assert.equal(JSON.parse((await r.json()).result.content[0].text).action,'get_export_file');
+  r=await mcp(env,'get_export_file',{job_id:''});assert.equal((await r.json()).result.isError,true);
+});
+
+test('get_op_log accepts since_seq for delta reads and health exposes tools',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'get_op_log',{since_seq:5});assert.equal(JSON.parse((await r.json()).result.content[0].text).payload.since_seq,5);
+  r=await mcp(env,'get_op_log',{since_seq:-2});assert.equal((await r.json()).result.isError,true);
+  const health=await (await call(env,'/health')).json();assert.equal(health.tools>20,true);
+});
+
+test('template library: save from snapshot, list, load, delete and import relay',async()=>{
+  const {env,phone}=environment();await connect(env);
+  phone.handler=msg=>{
+    if(msg.action==='backup_project')return {project_id:project,project_json:JSON.stringify({id:project,version:1,assets:[{id:'asset_a',name:'a.mp4',mime_type:'video/mp4',size_bytes:10}],tracks:[]}),version:1,op_log:[]};
+    if(msg.action==='import_template')return {action:'import_template',payload:msg.payload,imported:true};
+    return {action:msg.action};
+  };
+  let r=await mcp(env,'save_template',{name:'reklam-v1',note:'klip şablonu'});
+  let data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.saved,true);assert.equal(data.slots,1);
+  r=await mcp(env,'list_templates',{});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.count,1);assert.equal(data.templates[0].name,'reklam-v1');
+  r=await mcp(env,'load_template',{name:'reklam-v1'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.kind,'template');assert.equal(JSON.parse(data.project_json).version,1);
+  r=await mcp(env,'load_template',{name:'yok'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'save_template',{name:'kötü isim!'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'import_template',{project_json:JSON.stringify({id:project,version:1}),asset_map:{slot:'asset_a'}});
+  data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.imported,true);assert.equal(data.payload.asset_map.slot,'asset_a');
+  r=await mcp(env,'import_template',{project_json:'nope',asset_map:{}});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'delete_template',{name:'reklam-v1'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.deleted,true);
+  r=await mcp(env,'list_templates',{});assert.equal(JSON.parse((await r.json()).result.content[0].text).count,0);
+});
+
+test('user shader lab: validation guards and relay with approval payload',async()=>{
+  const {env,phone}=environment();await connect(env);phone.handler=msg=>({action:msg.action,payload:msg.payload});
+  let r=await mcp(env,'install_shader',{id:'grain_vignette',agsl:'x'.repeat(17000)});
+  assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'install_shader',{id:'grain_vignette',agsl:'uniform shader _from;'});
+  let data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'install_shader');assert.equal(data.payload.id,'grain_vignette');
+  r=await mcp(env,'install_shader',{id:'g',params:[{bad:1}],agsl:'ok'});assert.equal((await r.json()).result.isError,true);
+  r=await mcp(env,'list_user_shaders',{});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.action,'list_user_shaders');
+  r=await mcp(env,'remove_user_shader',{id:'user_grain_vignette'});data=JSON.parse((await r.json()).result.content[0].text);
+  assert.equal(data.payload.id,'user_grain_vignette');
 });

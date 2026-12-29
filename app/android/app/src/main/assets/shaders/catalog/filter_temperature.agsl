@@ -1,0 +1,13 @@
+// filter_temperature — ClipMcp çekirdek filtre paketi (MIT)
+// Isı: pozitif sıcak (kırmızıya), negatif soğuk (maviye) kaydırır.
+uniform shader _from;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+uniform float amount; // -1..1
+
+half4 main(float2 _coord) {
+  half4 c = _from.eval(_coord);
+  vec3 col = c.rgb + vec3(amount * 0.12, 0.0, -amount * 0.12);
+  return half4(clamp(col, 0.0, 1.0), c.a);
+}

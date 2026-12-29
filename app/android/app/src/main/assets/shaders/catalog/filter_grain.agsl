@@ -1,0 +1,20 @@
+// filter_grain — ClipMcp çekirdek filtre paketi (MIT)
+// Deterministik hash gürültüsü; koordinata bağlı, zaman bağımsız.
+uniform shader _from;
+uniform float2 _resolution;
+uniform float progress;
+uniform float ratio;
+uniform float amount; // 0..1
+
+float hash(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+half4 main(float2 _coord) {
+  half4 c = _from.eval(_coord);
+  float n = hash(floor(_coord / 2.0)) - 0.5;
+  vec3 col = c.rgb + n * amount * 0.35;
+  return half4(clamp(col, 0.0, 1.0), c.a);
+}

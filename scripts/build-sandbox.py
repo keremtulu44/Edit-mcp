@@ -96,10 +96,13 @@ def main():
             source=ROOT/f'app/android/app/src/main/res/mipmap-{density}'/name
             if source.exists(): shutil.copy2(source,decoded/f'res/mipmap-{density}'/name)
     shutil.copy2(ROOT/'app/build/index.android.bundle.hbc',decoded/'assets/index.android.bundle')
-    for folder in ['catalog','shaders']:
+    for folder in ['catalog','shaders','fonts']:
         dest=decoded/'assets'/folder; dest.mkdir(parents=True,exist_ok=True)
-        for source in (ROOT/'app/android/app/src/main/assets'/folder).iterdir():
-            if source.is_file(): shutil.copy2(source,dest/source.name)
+        for source in (ROOT/'app/android/app/src/main/assets'/folder).rglob('*'):
+            if source.is_file():
+                rel=source.relative_to(ROOT/'app/android/app/src/main/assets'/folder)
+                target=dest/rel; target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(source,target)
     unsigned=TOOLS/'ClipMcp-unsigned.apk'; aligned=TOOLS/'ClipMcp-aligned.apk'
     run([jdk/'bin/java','-jar',apktool,'b','-f','-o',unsigned,decoded],env,capture=True)
     run([sdk/'build-tools/34.0.0/zipalign','-f','-p','4',unsigned,aligned],env,capture=True)
